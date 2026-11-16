@@ -1,0 +1,17 @@
+# Variables de entorno y credenciales
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Archivos temporales
+*.log
+.DS_Store
+
+# Configuración local de editores
+.vscode/
+.idea/
