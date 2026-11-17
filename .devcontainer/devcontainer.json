@@ -1,13 +1,12 @@
 {
   "name": "Ticketera Virtual - Desarrollo",
-  "build": {
-    "dockerfile": "Dockerfile",
-    "context": ".."
-  },
+  "dockerComposeFile": "../compose.yaml",
+  "service": "dev",
   "workspaceFolder": "/workspace",
-  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
-  "remoteUser": "vscode", 
-  "updateRemoteUserUID": true, 
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": true,
+  "runServices": ["dev", "postgres", "rabbitmq"],
+  "shutdownAction": "none",
   "customizations": {
     "vscode": {
       "extensions": [
