@@ -1,7 +1,7 @@
 # Change: etapa-1-core-ticketera
 
 > **Estado:** propuesta alineada con decisiones 1–10 confirmadas en conversación; implementación y aprobación grupal en repositorio pendientes.  
-> **Base:** `README.md`, `DECISIONES.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.  
+>> **Base:** `README.md`, `DECISIONES-consolidado.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.
 > **Etapa:** I — Core (backend, APIs, autenticación, compra de tickets y mockups).
 
 ## Why
