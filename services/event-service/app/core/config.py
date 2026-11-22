@@ -15,6 +15,14 @@ class Settings(BaseSettings):
     )
     db_schema: str = "events"
 
+    jwt_issuer: str = "ticketera-identity"
+    jwt_user_audience: str = "ticketera-api"
+    jwt_internal_audience: str = "ticketera-internal"
+    jwt_jwks_url: str = ""
+    jwt_jwks_timeout_seconds: float = 3.0
+    jwt_jwks_cache_ttl_seconds: int = 300
+    jwt_algorithms: tuple[str, ...] = ("RS256",)
+
 
 @lru_cache
 def get_settings() -> Settings:

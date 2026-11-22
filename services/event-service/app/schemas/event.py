@@ -88,3 +88,14 @@ class EventList(BaseModel):
     page: int = Field(ge=1)
     page_size: int = Field(alias="pageSize", ge=1)
     total: int = Field(ge=0)
+
+
+class InternalEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    id: UUID
+    owner_id: UUID = Field(alias="ownerId")
+    status: EventStatus
+    version: int = Field(ge=1)
+    starts_at: datetime = Field(alias="startsAt")
+    ends_at: datetime | None = Field(default=None, alias="endsAt")

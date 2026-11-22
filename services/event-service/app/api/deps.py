@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.application.ports.event_repository import EventRepository
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, new_correlation_id
+from app.infrastructure.auth.jwt import JWTVerifier
 from app.infrastructure.db.repositories.event_repository import (
     SqlAlchemyEventRepository,
 )
@@ -24,6 +25,14 @@ class AuthenticatedUser(BaseModel):
     roles: set[str]
 
 
+class ServicePrincipal(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    subject: str
+    roles: set[str]
+    audience: str | list[str]
+
+
 def get_correlation_id(
     request: Request,
     x_correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID")] = None,
@@ -36,13 +45,77 @@ def get_correlation_id(
 CorrelationIdDep = Annotated[str, Depends(get_correlation_id)]
 
 
-def get_current_user() -> AuthenticatedUser:
-    raise AppError(
-        status_code=401, code="UNAUTHORIZED", message="Authentication required"
+def get_jwt_verifier(settings: SettingsDep) -> JWTVerifier:
+    # Cache verifier/client per settings identity to avoid per-request JWKS setup.
+    cache = getattr(get_jwt_verifier, "_cache", {})
+    key = (
+        settings.jwt_jwks_url,
+        settings.jwt_jwks_cache_ttl_seconds,
+        settings.jwt_jwks_timeout_seconds,
+        settings.jwt_issuer,
+        settings.jwt_user_audience,
+        settings.jwt_internal_audience,
+        tuple(settings.jwt_algorithms),
     )
+    verifier = cache.get(key)
+    if verifier is None:
+        verifier = JWTVerifier(settings)
+        cache[key] = verifier
+        get_jwt_verifier._cache = cache
+    return verifier
+
+
+JWTVerifierDep = Annotated[JWTVerifier, Depends(get_jwt_verifier)]
+
+
+def _bearer_token(request: Request) -> str:
+    auth = request.headers.get("Authorization")
+    if not auth:
+        raise AppError(
+            status_code=401, code="UNAUTHORIZED", message="Authentication required"
+        )
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
+    return token.strip()
+
+
+def get_current_user(
+    request: Request, settings: SettingsDep, verifier: JWTVerifierDep
+) -> AuthenticatedUser:
+    token = _bearer_token(request)
+    principal = verifier.verify(token, expected_audience=settings.jwt_user_audience)
+    allowed = {"ADMIN", "EVENT_OWNER", "CUSTOMER"}
+    if (
+        principal.user_id is None
+        or not principal.roles
+        or not principal.roles.issubset(allowed)
+    ):
+        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
+    return AuthenticatedUser(user_id=principal.user_id, roles=principal.roles)
 
 
 CurrentUserDep = Annotated[AuthenticatedUser, Depends(get_current_user)]
+
+
+def get_current_service(
+    request: Request, settings: SettingsDep, verifier: JWTVerifierDep
+) -> ServicePrincipal:
+    token = _bearer_token(request)
+    principal = verifier.verify(token, expected_audience=settings.jwt_internal_audience)
+    roles = set(principal.roles)
+    if "SERVICE" not in roles:
+        raise AppError(
+            status_code=403, code="FORBIDDEN", message="Service role required"
+        )
+    if not principal.subject.strip():
+        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
+    return ServicePrincipal(
+        subject=principal.subject, roles=roles, audience=principal.audience
+    )
+
+
+CurrentServiceDep = Annotated[ServicePrincipal, Depends(get_current_service)]
 
 
 def get_db_session() -> Generator[Session, None, None]:

@@ -37,6 +37,19 @@ def _to_schema(record: EventRecord) -> Event:
     )
 
 
+def _to_internal_schema(record: EventRecord):
+    from app.schemas.event import InternalEvent
+
+    return InternalEvent(
+        id=record.id,
+        ownerId=record.owner_id,
+        status=record.status,
+        version=record.version,
+        startsAt=record.starts_at,
+        endsAt=record.ends_at,
+    )
+
+
 def create_event(
     payload: EventCreate, actor: AuthenticatedUser, repo: EventRepository
 ) -> Event:
@@ -152,3 +165,12 @@ def update_event(
     record.version += 1
     record.updated_at = _now_utc()
     return _to_schema(repo.update(record))
+
+
+def get_internal_event(event_id: UUID, repo: EventRepository):
+    record = repo.get_by_id(event_id)
+    if record is None:
+        raise AppError(
+            status_code=404, code="EVENT_NOT_FOUND", message="Event not found"
+        )
+    return _to_internal_schema(record)

@@ -6,29 +6,46 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.deps import (
     AuthenticatedUser,
     CorrelationIdDep,
+    CurrentServiceDep,
     EventRepositoryDep,
+    JWTVerifierDep,
+    SettingsDep,
     get_current_user,
 )
 from app.application.use_cases import events as use_cases
-from app.core.errors import AppError
-from app.schemas.event import Event, EventCreate, EventList, EventPatch
+from app.schemas.event import Event, EventCreate, EventList, EventPatch, InternalEvent
 
 router = APIRouter(tags=["Events"])
 
 
-def get_optional_user(request: Request) -> AuthenticatedUser | None:
-    has_auth = request.headers.get("Authorization") is not None
-    has_override = get_current_user in request.app.dependency_overrides
-    if not has_auth and not has_override:
-        return None
+def get_optional_user(
+    request: Request, settings: SettingsDep, verifier: JWTVerifierDep
+) -> AuthenticatedUser | None:
     override = request.app.dependency_overrides.get(get_current_user)
-    dep = override or get_current_user
-    try:
-        return dep()
-    except AppError as exc:
-        if exc.status_code == 401:
-            return None
-        raise
+    if override is not None:
+        return override()
+
+    auth = request.headers.get("Authorization")
+    if not auth:
+        return None
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        from app.core.errors import AppError
+
+        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
+    principal = verifier.verify(
+        token.strip(), expected_audience=settings.jwt_user_audience
+    )
+    allowed = {"ADMIN", "EVENT_OWNER", "CUSTOMER"}
+    if (
+        principal.user_id is None
+        or not principal.roles
+        or not principal.roles.issubset(allowed)
+    ):
+        from app.core.errors import AppError
+
+        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
+    return AuthenticatedUser(user_id=principal.user_id, roles=principal.roles)
 
 
 OptionalUserDep = Annotated[AuthenticatedUser | None, Depends(get_optional_user)]
@@ -78,3 +95,13 @@ def update_event(
     repo: EventRepositoryDep,
 ) -> Event:
     return use_cases.update_event(id, payload, actor, repo)
+
+
+@router.get("/internal/v1/events/{id}", response_model=InternalEvent, tags=["Internal"])
+def get_internal_event(
+    id: UUID,
+    _: CorrelationIdDep,
+    __: CurrentServiceDep,
+    repo: EventRepositoryDep,
+) -> InternalEvent:
+    return use_cases.get_internal_event(id, repo)
