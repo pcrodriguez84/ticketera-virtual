@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.application.ports.event_repository import EventRecord, EventRepository
 from app.domain.event import EventStatus
+from app.domain.outbox import OutboxMessageRecord
 from app.infrastructure.db.models.event import EventModel
+from app.infrastructure.db.models.outbox_message import OutboxMessageModel
 
 
 class SqlAlchemyEventRepository(EventRepository):
@@ -65,29 +67,44 @@ class SqlAlchemyEventRepository(EventRepository):
         self.session.refresh(model)
         return self._to_record(model)
 
-    def publish_if_draft(
-        self, event_id: UUID, *, expected_version: int, published_at, updated_at
+    def publish_draft_with_outbox(
+        self,
+        event_id: UUID,
+        *,
+        expected_version: int,
+        published_at,
+        updated_at,
+        outbox_message: OutboxMessageRecord,
     ) -> EventRecord | None:
-        stmt = (
-            select(EventModel)
-            .where(
-                EventModel.id == event_id,
-                EventModel.status == EventStatus.DRAFT.value,
-                EventModel.version == expected_version,
+        try:
+            stmt = (
+                select(EventModel)
+                .where(
+                    EventModel.id == event_id,
+                    EventModel.status == EventStatus.DRAFT.value,
+                    EventModel.version == expected_version,
+                )
+                .with_for_update()
             )
-            .with_for_update()
-        )
-        model = self.session.scalars(stmt).first()
-        if model is None:
+            model = self.session.scalars(stmt).first()
+            if model is None:
+                self.session.rollback()
+                return None
+
+            model.status = EventStatus.PUBLISHED.value
+            model.published_at = published_at
+            model.updated_at = updated_at
+            model.version = model.version + 1
+
+            self.session.add(
+                OutboxMessageModel(**self._to_outbox_model_dict(outbox_message))
+            )
+            self.session.commit()
+            self.session.refresh(model)
+            return self._to_record(model)
+        except Exception:
             self.session.rollback()
-            return None
-        model.status = EventStatus.PUBLISHED.value
-        model.published_at = published_at
-        model.updated_at = updated_at
-        model.version = model.version + 1
-        self.session.commit()
-        self.session.refresh(model)
-        return self._to_record(model)
+            raise
 
     def _count(self, filters: tuple) -> int:
         stmt = select(func.count()).select_from(EventModel).where(*filters)
@@ -113,6 +130,26 @@ class SqlAlchemyEventRepository(EventRepository):
             "created_at": event.created_at,
             "updated_at": event.updated_at,
             "published_at": event.published_at,
+        }
+
+    @staticmethod
+    def _to_outbox_model_dict(outbox: OutboxMessageRecord) -> dict:
+        return {
+            "id": outbox.id,
+            "aggregate_type": outbox.aggregate_type,
+            "aggregate_id": outbox.aggregate_id,
+            "event_type": outbox.event_type,
+            "aggregate_version": outbox.aggregate_version,
+            "payload": outbox.payload,
+            "status": outbox.status.value,
+            "attempts": outbox.attempts,
+            "available_at": outbox.available_at,
+            "locked_at": outbox.locked_at,
+            "locked_by": outbox.locked_by,
+            "last_error": outbox.last_error,
+            "correlation_id": outbox.correlation_id,
+            "created_at": outbox.created_at,
+            "published_at": outbox.published_at,
         }
 
     @staticmethod

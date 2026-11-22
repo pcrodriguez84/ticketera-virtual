@@ -4,6 +4,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.domain.event import EventStatus
+from app.domain.outbox import OutboxMessageRecord
 
 
 @dataclass(slots=True)
@@ -37,11 +38,12 @@ class EventRepository(Protocol):
 
     def update(self, event: EventRecord) -> EventRecord: ...
 
-    def publish_if_draft(
+    def publish_draft_with_outbox(
         self,
         event_id: UUID,
         *,
         expected_version: int,
         published_at: datetime,
         updated_at: datetime,
+        outbox_message: OutboxMessageRecord,
     ) -> EventRecord | None: ...

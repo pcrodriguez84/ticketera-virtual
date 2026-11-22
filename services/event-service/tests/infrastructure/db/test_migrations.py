@@ -19,7 +19,7 @@ def test_migrations_create_only_events_objects(db_session, migrated_database) ->
         .all()
     )
 
-    assert set(tables) == {"alembic_version", "events"}
+    assert set(tables) == {"alembic_version", "events", "outbox_messages"}
 
 
 def test_events_table_has_expected_columns(db_session, migrated_database) -> None:

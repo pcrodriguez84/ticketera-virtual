@@ -6,6 +6,11 @@ from app.application.ports.event_repository import EventRecord, EventRepository
 from app.application.ports.sales_readiness import SalesReadinessClient
 from app.core.errors import AppError
 from app.domain.event import EventStatus, validate_event_window
+from app.domain.outbox import OutboxMessageRecord, OutboxStatus
+from app.infrastructure.messaging.outbox_payload import (
+    EVENT_PUBLISHED_EVENT_TYPE,
+    build_event_published_payload,
+)
 from app.schemas.event import Event, EventCreate, EventList, EventPatch, Venue
 
 
@@ -219,11 +224,44 @@ def publish_event(
         )
 
     now = _now_utc()
-    published = repo.publish_if_draft(
+    new_version = expected_version + 1
+    try:
+        payload = build_event_published_payload(
+            message_id=uuid4(),
+            event=record,
+            occurred_at=now,
+            aggregate_version=new_version,
+        )
+    except ValueError as exc:
+        raise AppError(
+            status_code=500,
+            code="OUTBOX_PAYLOAD_INVALID",
+            message="Could not build event publication message",
+        ) from exc
+
+    outbox_message = OutboxMessageRecord(
+        id=UUID(payload["messageId"]),
+        aggregate_type="event",
+        aggregate_id=record.id,
+        event_type=EVENT_PUBLISHED_EVENT_TYPE,
+        aggregate_version=new_version,
+        payload=payload,
+        status=OutboxStatus.PENDING,
+        attempts=0,
+        available_at=now,
+        locked_at=None,
+        locked_by=None,
+        last_error=None,
+        correlation_id=correlation_id,
+        created_at=now,
+        published_at=None,
+    )
+    published = repo.publish_draft_with_outbox(
         event_id,
         expected_version=expected_version,
         published_at=now,
         updated_at=now,
+        outbox_message=outbox_message,
     )
     if published is not None:
         return _to_schema(published)

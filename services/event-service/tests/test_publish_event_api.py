@@ -59,6 +59,7 @@ def client(migrated_database):
 def clean_events(migrated_database):
     engine = migrated_database["engine"]
     with engine.begin() as conn:
+        conn.execute(text("TRUNCATE TABLE events.outbox_messages CASCADE"))
         conn.execute(text("TRUNCATE TABLE events.events RESTART IDENTITY CASCADE"))
     yield
 
