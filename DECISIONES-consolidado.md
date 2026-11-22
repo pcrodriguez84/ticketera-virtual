@@ -3,7 +3,7 @@
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
 **Última actualización:** 22/11/2026
-**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–5 y 6A) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, integración JWKS real con Identity, publicación RabbitMQ/worker Outbox (Etapa 6B), recuperación de eventos PUBLISHED previos a Outbox y aprobación grupal de contratos permanecen pendientes.
+**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–5, 6A y 6B) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, integración JWKS real con Identity, integración RabbitMQ real/end-to-end de la topología de consumidores, recuperación de eventos PUBLISHED previos a Outbox y aprobación grupal de contratos permanecen pendientes.
 **Primera entrega:** 25/11/2026
 
 ## Propósito
@@ -25,8 +25,8 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Infraestructura:** base Docker Compose/Dev Container implementada y verificada localmente en etapas previas (ver antecedentes del 17/11 y actualización del 20/11).
 - **Contratos preliminares:** se elaboraron contratos contract-first en `docs/` para Etapa I; su estado es **propuesto, pendiente de revisión y aprobación grupal**.
 - **OpenSpec:** existe el cambio `openspec/changes/etapa-1-core-ticketera/` con `proposal.md`, `design.md`, `tasks.md` y dos specs; `openspec validate etapa-1-core-ticketera` fue reportado como exitoso y sin advertencias.
-- **Implementación Event Service:** en `feature/event-service` se registran commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4, JWT/JWKS), `100f1c2` (Etapa 5, publish + readiness Sales + token de servicio) y `4fcf42b` (Etapa 6A, Transactional Outbox atómico). No hay evidencia en este documento de auditoría independiente completa; los resultados se registran como ejecución reproducible en entorno de trabajo.
-- **Pendiente:** Identity/Sales reales, integración JWKS real con Identity, contrato definitivo de tokens internos, publicación RabbitMQ/worker Outbox (Etapa 6B), recuperación manual/auditada de eventos PUBLISHED previos a Outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
+- **Implementación Event Service:** en `feature/event-service` se registran commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4, JWT/JWKS), `100f1c2` (Etapa 5, publish + readiness Sales + token de servicio), `4fcf42b` (Etapa 6A, Transactional Outbox atómico) y `a650875` (Etapa 6B, worker Outbox + publisher RabbitMQ con resiliencia). No hay evidencia en este documento de auditoría independiente completa; los resultados se registran como ejecución reproducible en entorno de trabajo.
+- **Pendiente:** Identity/Sales reales, integración JWKS real con Identity, contrato definitivo de tokens internos, integración RabbitMQ real/end-to-end y topología Sales, idempotencia del consumidor, recuperación manual/auditada de eventos PUBLISHED previos a Outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
 
 ## Antecedentes de infraestructura comprobados al 17/11/2026
 
@@ -297,11 +297,11 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Consecuencias.** La IA no sustituye aprobación grupal, revisión de seguridad, ni validación de contratos. Los resultados de pruebas ejecutadas por agente se registran como evidencia operativa, no como certificación externa.
 
-## ADR-018 — Implementación incremental de Event Service (Etapas 1–5 y 6A)
+## ADR-018 — Implementación incremental de Event Service (Etapas 1–5, 6A y 6B)
 
-**Estado:** Implementada parcialmente en `feature/event-service`; commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4), `100f1c2` (Etapa 5), `4fcf42b` (Etapa 6A). Pendiente revisión/integración.
+**Estado:** Implementada parcialmente en `feature/event-service`; commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4), `100f1c2` (Etapa 5), `4fcf42b` (Etapa 6A), `a650875` (Etapa 6B). Pendiente revisión/integración.
 
-**Decisión.** Implementar Event Service por etapas acotadas dentro de `services/event-service/`, priorizando esqueleto, persistencia, API/use cases, seguridad, publicación con readiness y persistencia atómica de outbox, dejando RabbitMQ/worker para Etapa 6B.
+**Decisión.** Implementar Event Service por etapas acotadas dentro de `services/event-service/`, priorizando esqueleto, persistencia, API/use cases, seguridad, publicación con readiness, persistencia atómica de outbox y, en Etapa 6B, worker independiente para entrega confiable a RabbitMQ con semántica at-least-once.
 
 **Etapa 1 — Esqueleto.** Estructura base, `pyproject.toml`, `app/main.py`, `app/core/config.py`, `app/core/errors.py`, `app/api/deps.py`, tests base. Dependencias instaladas en venv temporal `/tmp/event-service-venv` durante la ejecución reportada.
 
@@ -315,9 +315,11 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Etapa 6A — Transactional Outbox atómico (implementada, sin RabbitMQ/worker).** Se agrega `events.outbox_messages` y migración Alembic `0002_create_outbox_messages.py` (no ejecutada sobre DB persistente). La transición `DRAFT -> PUBLISHED` y la inserción Outbox ocurren en una única transacción/sesión SQLAlchemy con un solo commit; error al insertar Outbox provoca rollback real y el evento permanece en DRAFT. Payload `event.published.v1` construido y validado contra esquema contractual empaquetado en el paquete (`importlib.resources`), verificando coincidencia con `docs/events/event.published.v1.schema.json`. Se preservan authz, idempotencia, `expected_version` y validaciones Sales de Etapa 5. No hay recuperación automática de eventos PUBLISHED anteriores a Outbox.
 
-**Fuera de alcance en estas etapas.** Worker/publisher RabbitMQ (Etapa 6B), integración JWKS real con Identity, integración real con Sales, integración Compose/CI, recuperación automática de PUBLISHED pre-Outbox.
+**Etapa 6B — Worker Outbox y publicación RabbitMQ (implementada, integración broker real pendiente).** Se implementa worker independiente de FastAPI (`python -m app.workers.outbox_worker`) con puertos/repositorio/publisher. El worker reclama lotes `PENDING` disponibles con `SELECT ... FOR UPDATE SKIP LOCKED`, marca `PROCESSING` con `locked_by`/`locked_at` y `attempts+1`, publica a RabbitMQ con pika `BlockingConnection`, exchange durable/topic, `confirm_delivery`, mensajes persistentes y `mandatory=True`. `SENT` solo se persiste ante confirmación/enrutamiento válido; `RETURNED_UNROUTABLE`/`NACKED`/fallos se reintentan con backoff exponencial acotado hasta `outbox_max_attempts`, luego pasan a `FAILED` terminal (conservado, no auto-claim). Reclamaciones `PROCESSING` stale pueden recuperarse; si hubo ACK en broker pero falló `mark_sent` en DB, el mensaje queda recuperable por reclaim y puede duplicarse (at-least-once). No se declara topología de colas Sales unilateralmente.
 
-**Consecuencias.** Event Service tiene publicación HTTP con controles de seguridad/concurrencia y persistencia atómica de intención de publicación (outbox), pero la entrega asíncrona a RabbitMQ sigue pendiente; no hay garantía de notificación a consumidores hasta Etapa 6B.
+**Fuera de alcance en estas etapas.** Integración JWKS real con Identity, integración real con Sales, integración RabbitMQ real/end-to-end con consumidores/topología Sales, idempotencia del consumidor en Sales, integración Compose/CI, recuperación automática de PUBLISHED pre-Outbox.
+
+**Consecuencias.** Event Service tiene publicación HTTP con controles de seguridad/concurrencia, persistencia atómica de intención de publicación (outbox) y worker de entrega confiable con semántica at-least-once. La entrega real a consumidores depende de broker/topología/consumidores externos y no se considera validada end-to-end en este documento.
 
 ## ADR-019 — Seguridad JWT/JWKS y autenticación interna de servicio (propuesta)
 
@@ -345,6 +347,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Etapa 4 (seguridad JWT/JWKS) | 56 passed, 1 warning | `ruff check .` OK; `ruff format --check .` OK; `pip check` OK; pruebas con RSA/JWKS simulado |
 | Etapa 5 (publish/readiness) | 77 passed, 1 warning | Tras fix de concurrencia/versionado: 79 passed, 1 warning; Ruff/pip check OK reportados |
 | Etapa 6A (Transactional Outbox) | 87 passed, 1 warning | 0 failed, 0 skipped en corrida reportada; PostgreSQL real vía DB temporal descartable (`alembic upgrade head`), sin migraciones sobre DB persistente; Ruff/pip check OK |
+| Etapa 6B (worker Outbox + RabbitMQ publisher) | 109 passed, 1 warning | 0 failed, 0 skipped; suite completa ejecutada 3 veces consecutivas sin fallos; PostgreSQL real en DBs temporales descartables; publisher RabbitMQ con mocks/fakes; `ruff check`, `ruff format --check`, `pip check` OK |
 
 **Warning observado:** `StarletteDeprecationWarning: Using 'httpx' with 'starlette.testclient' is deprecated; install 'httpx2' instead.` Registrado como deuda técnica/observación de compatibilidad; no bloqueó las pruebas reportadas.
 
@@ -375,8 +378,22 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Contrato `event.published.v1`:** payload construido por builder y validado con `jsonschema` Draft 2020-12 contra esquema empaquetado en `app/infrastructure/messaging/contracts/` (carga por `importlib.resources`, apta para paquete instalado/contenedor). Se verificó coincidencia con `docs/events/event.published.v1.schema.json`.
 - **Controles preservados:** authz previa, idempotencia PUBLISHED autorizado (200 sin mutación ni Sales ni outbox nuevo), `expected_version`/409 `EVENT_CONFLICT`, validaciones Sales y errores 409/503 de Etapa 5.
 - **Pruebas:** 87 passed, 1 warning, 0 failed, 0 skipped en corrida reportada. Incluye atomicidad commit, rollback ante fallo de outbox, payload contractual, `OUTBOX_PAYLOAD_INVALID` fail-safe sin mutación, idempotencia sin segundo outbox y concurrencia con exactamente una fila outbox. PostgreSQL real en DB temporal descartable.
-- **Pendiente (Etapa 6B):** RabbitMQ publisher/worker, confirmaciones broker, reintentos/backoff, reclamo stale processing, observabilidad de entrega. **No hay entrega asíncrona implementada todavía.**
+- **Evolución en Etapa 6B:** se agregó worker/publisher RabbitMQ sobre la outbox; la atomicidad 6A de publish+outbox se preservó sin cambios funcionales reportados.
 - **Limitación conocida:** eventos PUBLISHED previos a Outbox no tienen fila outbox y **no se recuperan automáticamente**; requiere decisión grupal y runbook manual auditado.
+
+### Etapa 6B — Worker Outbox y publicación RabbitMQ (registro)
+
+- **Commit:** `a650875` — `feat(event): implementar worker outbox y publicacion RabbitMQ - etapa 6B`.
+- **Alcance implementado (IMPLEMENTADO):** worker independiente de FastAPI, ejecutable como proceso separado con `python -m app.workers.outbox_worker`; puertos `OutboxRepository`/`EventPublisher`; repositorio SQLAlchemy de outbox; publisher RabbitMQ con pika; configuración por settings/env; tests de repositorio, concurrencia, worker y publisher.
+- **Arquitectura del worker:** `OutboxWorker` usa `session_factory` y `EventPublisher` inyectables. `run_once()` reclama lote, procesa mensajes y registra estadísticas; `run_forever()` ejecuta ciclo con manejo de errores por iteración, espera `outbox_poll_interval_seconds` cuando no hay trabajo o ante fallo de ciclo, y cierra publisher al detenerse. Señales SIGINT/SIGTERM solicitan parada controlada.
+- **Reclamación/claiming (IMPLEMENTADO):** `claim_batch` selecciona mensajes `PENDING` con `available_at <= now`, ordenados por `available_at, created_at`, con `SELECT ... FOR UPDATE SKIP LOCKED`, marca `PROCESSING`, asigna `locked_at`, `locked_by` (worker id) e incrementa `attempts` en la misma transacción corta; commit y refresh. Mensajes `FAILED` terminales no son reclamables. `reclaim_stale_processing` devuelve a `PENDING` mensajes `PROCESSING` con `locked_at < stale_before`, limpia lock y registra error `stale processing lock reclaimed`.
+- **Publicación RabbitMQ (IMPLEMENTADO, integración real pendiente):** `RabbitMQPublisher` usa pika `BlockingConnection`/`BlockingChannel`, `confirm_delivery()`, exchange durable configurable (`topic` por defecto), routing key configurable, `delivery_mode=Persistent`, `mandatory=True`, `message_id`, `type`, timestamp y `correlationId` header. En pika 1.x confirm mode, `basic_publish()` retorna `None` en ACK y lanza `UnroutableError/NackError` para esos casos; el publisher mapea a `ACKED`/`RETURNED_UNROUTABLE`/`NACKED`. Callback de return defensivo y `process_data_events(time_limit=0)` para drenar eventos; no se marca `SENT` si hay return unroutable.
+- **Estados y transiciones:** `PENDING` (disponible/retry por `available_at`), `PROCESSING` (reclamado por worker), `SENT` (confirmado/enrutado, con `published_at`), `FAILED` terminal (agotó intentos o política terminal; conservado, sin auto-claim). `mark_sent/retry/failed` actualizan solo si el mensaje sigue `PROCESSING` y `locked_by` coincide con el worker que lo reclamó.
+- **Reintentos/backoff/recovery:** fallos publish no confirmados (`NACKED`, `RETURNED_UNROUTABLE`, `FAILED`) usan backoff exponencial acotado (`base * 2^(attempts-1)`, cap `outbox_backoff_max_seconds`, jitter acotado). Si `attempts >= outbox_max_attempts`, pasa a `FAILED` terminal con `last_error` sanitizado. Si falla `mark_sent` tras ACK de RabbitMQ, no se marca SENT falso; el mensaje queda `PROCESSING` y puede ser reclamado tras stale reclaim, generando posible duplicado (at-least-once).
+- **Concurrencia/seguridad:** `SKIP LOCKED` evita doble claim concurrente; `locked_by` protege contra escrituras de workers antiguos; errores sanitizados antes de log/persistencia para no exponer credenciales AMQP. No se loguea `rabbitmq_url` con credenciales.
+- **Configuración:** `rabbitmq_*` y `outbox_*` en `app/core/config.py` (batch, poll, lock timeout, max attempts, backoff, exchange/routing/mandatory/timeouts). `rabbitmq_confirm_timeout_seconds` se conserva por compatibilidad/visibilidad, pero pika BlockingConnection no expone timeout independiente de publisher confirms; se documenta limitación y se usa `blocked_connection_timeout`/heartbeat.
+- **Pruebas (PROBADO):** suite completa `109 passed, 1 warning, 0 failed, 0 skipped`; corrida reportada 3 veces consecutivas sin fallos. `ruff check` y `ruff format --check` OK; `pip check` OK. **PostgreSQL real en DBs temporales descartables** para repositorio outbox, concurrencia SKIP LOCKED con threads/sesiones reales, reclaim/guards y regresión existente. **RabbitMQ simulado con mocks/fakes** para publisher y worker: ACK `None`, `UnroutableError`, `NackError`, return callback, fallo DB post-ACK, reintentos, backoff, terminal FAILED. Smoke de import/arranque del módulo worker sin proceso persistente.
+- **No validado / PENDIENTE:** integración real con broker RabbitMQ; confirmaciones/nacks/unroutable reales; comportamiento ante desconexiones, blocked connection, restart de broker; topología real de exchange/colas/bindings de Sales; idempotencia/dedupe en consumidor Sales por `messageId`/`(eventId,version)`; entrega end-to-end; observabilidad operativa en entorno desplegado; recuperación de eventos PUBLISHED previos a Outbox.
 
 ### Casos de revisión humana
 
@@ -409,9 +426,11 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 ## Inconsistencias detectadas y limitaciones
 
 - **`ErrorResponse` en OpenAPI generado:** la implementación expone errores uniformes mediante handlers FastAPI (`app/core/errors.py`), pero el chequeo de contrato reportado indicó que `ErrorResponse` no aparece como componente en el OpenAPI generado por la app. Los contratos propuestos en `docs/api/*` sí contemplan esquemas de error; se requiere verificación/corrección de generación OpenAPI o alineación documental.
-- **Publish implementado, integración externa no:** `POST /v1/events/{id}/publish` existe desde Etapa 5, pero la integración real con Sales/Identity y la entrega RabbitMQ/worker (6B) siguen pendientes. No asumir integración end-to-end comprobada.
+- **Publish implementado, integración externa no validada end-to-end:** `POST /v1/events/{id}/publish` existe desde Etapa 5 y Etapa 6B implementa worker/publisher Outbox, pero la integración real con Sales/Identity, broker RabbitMQ real, topología de consumidores y entrega end-to-end **no están comprobadas**. No asumir integración productiva completa.
 - **Eventos PUBLISHED pre-Outbox:** no tienen fila en `events.outbox_messages` y no se recuperan automáticamente. Riesgo de inconsistencia de notificación hasta decisión grupal/runbook auditado.
-- **RabbitMQ/worker pendiente:** la outbox persiste intención de publicación, pero sin worker/publisher no hay entrega a consumidores. At-least-once y dedupe por `messageId`/`(eventId,version)` serán relevantes en 6B/integración con Sales.
+- **RabbitMQ real pendiente:** publisher/worker están implementados y probados con mocks/fakes; falta validar confirms/nacks/unroutable/desconexiones/restart/blocked connection con broker real y topología Sales real. No se declara topología de colas Sales unilateralmente.
+- **Semántica at-least-once:** posible duplicado si hay crash/timeout tras ACK de broker antes de `mark_sent` o por reclaim de PROCESSING stale. Consumidores deben dedupe por `messageId` y/o `(eventId,version)`.
+- **Timeout de confirm publisher:** pika BlockingConnection no expone timeout independiente de publisher confirms; `rabbitmq_confirm_timeout_seconds` se conserva como configuración/visibilidad, pero la garantía de timeout duro de confirm no está asegurada por la librería. Riesgo operativo ante stalls.
 - **Validación OpenSpec:** `openspec validate etapa-1-core-ticketera` fue ejecutada y resultó válida al 22/11/2026; mantener la validación como evidencia repetible, no como aprobación funcional.
 - **Pruebas reportadas por agente:** los conteos de tests, Ruff y `pip check` se registran según ejecución reportada en el entorno de trabajo; este documento no reemplaza evidencia adjunta en PR/CI.
 - **DB local:** la migración sobre `ticketera` local fue reportada como limitada al esquema `events`; no se realizó auditoría exhaustiva independiente en este documento.
@@ -426,11 +445,12 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 2. **Aprobación grupal de contratos:** revisar y ratificar `docs/contracts-etapa-1.md`, OpenAPI YAML y `event.published.v1.schema.json`; registrar acuerdo u objeciones en PR/reunión.
 3. **Alinear OpenAPI generado vs. contrato:** corregir/verificar componente `ErrorResponse` y discrepancias entre FastAPI/OpenAPI generado y contratos propuestos.
 4. **Seguridad interna/Identity:** ratificar formato de tokens internos de microservicio (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna), y luego integrar JWKS real con Identity según ADR-012/ADR-019.
-5. **Integración Sales/Event real:** comprobar readiness real, contrato interno, manejo de fallos y compatibilidad con publish Etapa 5.
-6. **Etapa 6B RabbitMQ/worker:** implementar publisher/worker Outbox con confirmaciones broker, reintentos/backoff, stale processing, at-least-once y dedupe consumidor por `messageId`/`(eventId,version)`.
-7. **PUBLISHED pre-Outbox:** definir decisión grupal/runbook manual auditado; no ejecutar recuperación automática.
-8. **Infra y CI:** integrar Event Service a `compose.yaml` cuando corresponda, agregar GitHub Actions con Ruff/pytest/tests de integración/validación OpenAPI.
-9. **Proceso Git:** abrir PR desde `feature/event-service` a `test` con evidencia de pruebas, sin push/merge automático; no borrar historial.
+5. **Integración RabbitMQ real (cierre técnico 6B):** validar con broker real confirms/nacks/unroutable, desconexiones, restart, blocked connection y comportamiento de publisher confirms; ajustar configuración/timeouts según evidencia.
+6. **Topología e integración Sales/Event:** definir topología exchange/queue/binding con Sales sin declaración unilateral riesgosa; comprobar readiness real, contrato interno, consumo de `event.published.v1` e idempotencia/dedupe por `messageId`/`(eventId,version)`.
+7. **PUBLISHED pre-Outbox:** definir decisión grupal/runbox manual auditado; no ejecutar recuperación automática.
+8. **Infra y CI:** integrar Event Service y worker Outbox a `compose.yaml` cuando corresponda; agregar GitHub Actions con Ruff/pytest/tests de integración/validación OpenAPI y, si se define, smoke con RabbitMQ descartable.
+9. **Etapa 7 (siguiente etapa funcional):** una vez cerrada la integración asíncrona, avanzar con el siguiente incremento funcional planificado para el MVP (según OpenSpec/tareas del equipo), manteniendo contract-first, pruebas y revisión humana.
+10. **Proceso Git:** abrir PR desde `feature/event-service` a `test` con evidencia de pruebas, sin push/merge automático; no borrar historial.
 
 ## Registro de propuestas y acuerdos del equipo
 
@@ -447,10 +467,12 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Event Service Etapas 1–3 | Implementación parcial en `feature/event-service` | Equipo | 22/11/2026 (registro) | Commit `97515c6`; pendiente PR/revisión |
 | Event Service Etapa 4 (JWT/JWKS) | Implementada y revisada; pendiente ratificación grupal | Equipo | 22/11/2026 (registro) | Commit `58c9e9e`; 56 passed, 1 warning, Ruff/pip check OK reportados |
 | Event Service Etapa 5 (publish/readiness) | Implementada; integración real Sales/Identity pendiente | Equipo | 22/11/2026 (registro) | Commit `100f1c2`; 79 passed, 1 warning tras fix concurrencia; sin RabbitMQ/outbox en Etapa 5 |
-| Event Service Etapa 6A (Outbox atómico) | Implementada; worker/publisher RabbitMQ pendiente | Equipo | 22/11/2026 (registro) | Commit `4fcf42b`; 87 passed, 1 warning, 0 failed, 0 skipped; migración no ejecutada sobre DB persistente |
+| Event Service Etapa 6A (Outbox atómico) | Implementada; worker/publisher RabbitMQ pendiente en su momento | Equipo | 22/11/2026 (registro) | Commit `4fcf42b`; 87 passed, 1 warning, 0 failed, 0 skipped; migración no ejecutada sobre DB persistente |
+| Event Service Etapa 6B (worker Outbox + RabbitMQ) | Implementada; integración RabbitMQ real pendiente | Equipo | 22/11/2026 (registro) | Commit `a650875`; 109 passed, 1 warning, 0 failed, 0 skipped; suite 3 corridas consecutivas sin fallos; PostgreSQL real en DBs temporales; RabbitMQ con mocks/fakes |
 | Tokens internos de microservicio | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | Definir `sub`, claim `SERVICE`/roles, `iss`, `aud` interna y emisión |
 | Tratamiento de errores JWKS | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | 401 token inválido; 503 JWKS no disponible/configuración faltante |
 | PUBLISHED pre-Outbox | Limitación conocida; recuperación automática descartada | Equipo | 22/11/2026 (registro) | Requiere decisión grupal/runbook manual auditado; no ejecutar backfill automático |
+| Semántica entrega Outbox 6B | At-least-once implementada; exactly-once no garantizada | Equipo | 22/11/2026 (registro) | Posibles duplicados tras ACK+fallo DB/reclaim; consumidor debe dedupe por `messageId`/`(eventId,version)` |
 | Caso A dependencia httpx/httpx2 | Corregido por revisión humana | Equipo | 22/11/2026 (registro) | `httpx>=0.28,<1.0`; pruebas post-cambio reportadas OK |
 | Caso B migración en DB local | Lección aprendida registrada | Equipo | 22/11/2026 (registro) | Sin autorización explícita previa; no usar DB compartida sin aprobación |
 | Evento asíncrono y RabbitMQ | Evento `event.published.v1` propuesto; implementación pendiente | Equipo | — | Confirmar contrato, productor, consumidor y fallos |
@@ -465,7 +487,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
-- Las ADR-016 a ADR-019 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5 y 6A) y la propuesta de seguridad JWT/JWKS/auth interna; no reemplazan ni eliminan ADR previas.
+- Las ADR-016 a ADR-019 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A y 6B) y la propuesta de seguridad JWT/JWKS/auth interna; no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento
