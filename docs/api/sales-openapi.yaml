@@ -1,0 +1,469 @@
+openapi: 3.1.0
+info:
+  title: Ticketera — Sales Service
+  version: 0.1.0-propuesta
+  description: 'PROPUESTA para revisión grupal. Propiedad de datos: sales. No se leen tablas de events/identity.
+    Pago simulado solo en servidor; transacciones PostgreSQL evitan sobreventa.'
+servers:
+- url: http://localhost
+  description: URL lógica del servicio; configurar puerto por despliegue
+tags:
+- name: Inventory
+- name: Reservations
+- name: Purchases
+- name: Internal
+paths:
+  /v1/events/{id}/inventory:
+    put:
+      tags:
+      - Inventory
+      summary: Configurar inventario del evento
+      description: Solo owner o ADMIN. Validar propiedad y DRAFT consultando Event por HTTP interno. Reemplazo idempotente
+        del inventario solo mientras evento DRAFT y sin reservas. El esquema sales es exclusivo del servicio.
+      operationId: putInventory
+      security: &id004
+      - bearerAuth: []
+      parameters:
+      - &id001
+        name: id
+        in: path
+        required: true
+        description: UUID del evento
+        schema: &id010
+          type: string
+          format: uuid
+      - &id002
+        name: X-Correlation-ID
+        in: header
+        required: false
+        description: Identificador opcional de correlación; si falta, el servicio lo genera
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryPut'
+      responses:
+        '200':
+          description: Inventario creado o actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Inventory'
+        '401': &id005
+          description: Falta autenticación o token inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403': &id006
+          description: Permiso insuficiente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404': &id003
+          description: Recurso inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409': &id007
+          description: Conflicto de estado o regla de negocio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': &id008
+          description: Error de validación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Event no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/events/{id}/availability:
+    get:
+      tags:
+      - Inventory
+      summary: Consultar disponibilidad
+      description: Consulta informativa; la disponibilidad real se verifica transaccionalmente al reservar.
+      operationId: getAvailability
+      parameters:
+      - *id001
+      - *id002
+      responses:
+        '200':
+          description: Disponibilidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Availability'
+        '404': *id003
+  /v1/reservations:
+    post:
+      tags:
+      - Reservations
+      summary: Reservar entradas temporalmente
+      description: 'CUSTOMER o ADMIN. Validar PUBLISHED consultando Event por HTTP interno. Concurrencia: bloqueo
+        para asientos, actualización condicional para cupos. TTL propuesto: 10 minutos, pendiente de ratificación.
+        Reintentos idempotentes.'
+      operationId: createReservation
+      security: *id004
+      parameters:
+      - &id009
+        name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID o cadena única por operación del cliente; misma clave y distinto cuerpo = 409
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 128
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationCreate'
+      responses:
+        '201':
+          description: Reserva creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '401': *id005
+        '403': *id006
+        '404': *id003
+        '409': *id007
+        '422': *id008
+        '503':
+          description: Event no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/purchases:
+    post:
+      tags:
+      - Purchases
+      summary: Confirmar compra desde reserva vigente
+      description: CUSTOMER o ADMIN. Pago simulado decidido por configuración del servidor/pruebas, nunca por campo
+        libre del cliente. Reintentos idempotentes; rechazo simulado = 409 PAYMENT_DECLINED, reserva liberada según
+        política.
+      operationId: createPurchase
+      security: *id004
+      parameters:
+      - *id009
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseCreate'
+      responses:
+        '201':
+          description: Compra confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Purchase'
+        '401': *id005
+        '403': *id006
+        '404': *id003
+        '409': *id007
+        '422': *id008
+  /v1/purchases/{id}:
+    get:
+      tags:
+      - Purchases
+      summary: Consultar compra propia
+      description: Solo cliente propietario o ADMIN.
+      operationId: getPurchase
+      security: *id004
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: UUID de la compra
+        schema: *id010
+      - *id002
+      responses:
+        '200':
+          description: Compra
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Purchase'
+        '401': *id005
+        '403': *id006
+        '404': *id003
+  /internal/v1/events/{id}/inventory-readiness:
+    get:
+      tags:
+      - Internal
+      summary: Indicar si inventario está preparado para publicar
+      description: Solo Event con token de servicio aud=ticketera-internal. No devuelve disponibilidad vendible,
+        solo readiness.
+      operationId: getInventoryReadiness
+      security: *id004
+      parameters:
+      - *id001
+      - *id002
+      responses:
+        '200':
+          description: Estado de preparación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryReadiness'
+        '401': *id005
+        '403': *id006
+        '404': *id003
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT RS256; verificar iss, aud, exp, sub, kid y roles. Para rutas internas usar token de servicio
+        con audiencia interna.
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - correlationId
+      properties:
+        code:
+          type: string
+          description: Código estable para manejo por cliente
+        message:
+          type: string
+        correlationId:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    ZoneInput:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - name
+      - kind
+      - capacity
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: Identificador estable por evento
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        kind:
+          type: string
+          enum:
+          - GENERAL
+          - NUMBERED
+        capacity:
+          type: integer
+          minimum: 1
+        seats:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 30
+          uniqueItems: true
+          description: Para NUMBERED, etiquetas de asiento únicas; cantidad igual a capacity
+    InventoryPut:
+      type: object
+      additionalProperties: false
+      required:
+      - zones
+      properties:
+        zones:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ZoneInput'
+    Inventory:
+      type: object
+      required:
+      - eventId
+      - ready
+      - zones
+      properties:
+        eventId: *id010
+        ready:
+          type: boolean
+        zones:
+          type: array
+          items:
+            $ref: '#/components/schemas/ZoneInput'
+    ZoneAvailability:
+      type: object
+      required:
+      - code
+      - kind
+      - capacity
+      - available
+      properties:
+        code:
+          type: string
+        kind:
+          type: string
+          enum:
+          - GENERAL
+          - NUMBERED
+        capacity:
+          type: integer
+          minimum: 0
+        available:
+          type: integer
+          minimum: 0
+        availableSeats:
+          type: array
+          items:
+            type: string
+          description: Solo NUMBERED
+    Availability:
+      type: object
+      required:
+      - eventId
+      - zones
+      properties:
+        eventId: *id010
+        zones:
+          type: array
+          items:
+            $ref: '#/components/schemas/ZoneAvailability'
+    ReservationSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - zoneCode
+      properties:
+        zoneCode:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+          description: Para GENERAL
+        seatCodes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+          description: Para NUMBERED; quantity se omite
+    ReservationCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - eventId
+      - selections
+      properties:
+        eventId: *id010
+        selections:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReservationSelection'
+    Reservation:
+      type: object
+      required:
+      - id
+      - eventId
+      - customerId
+      - status
+      - expiresAt
+      - selections
+      properties:
+        id: *id010
+        eventId: *id010
+        customerId: *id010
+        status:
+          type: string
+          enum:
+          - HELD
+          - EXPIRED
+          - CONSUMED
+          - CANCELLED
+        expiresAt: &id011
+          type: string
+          format: date-time
+        selections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReservationSelection'
+    PurchaseCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - reservationId
+      properties:
+        reservationId: *id010
+    Purchase:
+      type: object
+      required:
+      - id
+      - reservationId
+      - customerId
+      - status
+      - createdAt
+      - tickets
+      properties:
+        id: *id010
+        reservationId: *id010
+        customerId: *id010
+        status:
+          type: string
+          enum:
+          - CONFIRMED
+        createdAt: *id011
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+    Ticket:
+      type: object
+      required:
+      - id
+      - eventId
+      - zoneCode
+      properties:
+        id: *id010
+        eventId: *id010
+        zoneCode:
+          type: string
+        seatCode:
+          type: string
+    InventoryReadiness:
+      type: object
+      required:
+      - eventId
+      - ready
+      - reasons
+      properties:
+        eventId: *id010
+        ready:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string

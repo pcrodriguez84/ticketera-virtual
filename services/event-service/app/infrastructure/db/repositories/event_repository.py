@@ -1,0 +1,109 @@
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.application.ports.event_repository import EventRecord, EventRepository
+from app.domain.event import EventStatus
+from app.infrastructure.db.models.event import EventModel
+
+
+class SqlAlchemyEventRepository(EventRepository):
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def create(self, event: EventRecord) -> EventRecord:
+        model = EventModel(**self._to_model_dict(event))
+        self.session.add(model)
+        self.session.commit()
+        self.session.refresh(model)
+        return self._to_record(model)
+
+    def get_by_id(self, event_id: UUID) -> EventRecord | None:
+        model = self.session.get(EventModel, event_id)
+        return self._to_record(model) if model else None
+
+    def list_published(
+        self, page: int, page_size: int
+    ) -> tuple[list[EventRecord], int]:
+        self._validate_pagination(page, page_size)
+        filters = (EventModel.status == EventStatus.PUBLISHED.value,)
+        total = self._count(filters)
+        stmt = (
+            select(EventModel)
+            .where(*filters)
+            .order_by(EventModel.starts_at.asc(), EventModel.created_at.asc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        models = self.session.scalars(stmt).all()
+        return [self._to_record(model) for model in models], total
+
+    def list_by_owner(
+        self, owner_id: UUID, page: int, page_size: int
+    ) -> tuple[list[EventRecord], int]:
+        self._validate_pagination(page, page_size)
+        filters = (EventModel.owner_id == owner_id,)
+        total = self._count(filters)
+        stmt = (
+            select(EventModel)
+            .where(*filters)
+            .order_by(EventModel.created_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        models = self.session.scalars(stmt).all()
+        return [self._to_record(model) for model in models], total
+
+    def update(self, event: EventRecord) -> EventRecord:
+        model = self.session.get(EventModel, event.id)
+        if model is None:
+            raise LookupError(f"Event {event.id} not found")
+        for key, value in self._to_model_dict(event).items():
+            setattr(model, key, value)
+        self.session.commit()
+        self.session.refresh(model)
+        return self._to_record(model)
+
+    def _count(self, filters: tuple) -> int:
+        stmt = select(func.count()).select_from(EventModel).where(*filters)
+        return int(self.session.scalar(stmt) or 0)
+
+    @staticmethod
+    def _validate_pagination(page: int, page_size: int) -> None:
+        if page < 1 or page_size < 1:
+            raise ValueError("page and page_size must be >= 1")
+
+    @staticmethod
+    def _to_model_dict(event: EventRecord) -> dict:
+        return {
+            "id": event.id,
+            "owner_id": event.owner_id,
+            "title": event.title,
+            "description": event.description,
+            "starts_at": event.starts_at,
+            "ends_at": event.ends_at,
+            "venue": event.venue,
+            "status": event.status.value,
+            "version": event.version,
+            "created_at": event.created_at,
+            "updated_at": event.updated_at,
+            "published_at": event.published_at,
+        }
+
+    @staticmethod
+    def _to_record(model: EventModel) -> EventRecord:
+        return EventRecord(
+            id=model.id,
+            owner_id=model.owner_id,
+            title=model.title,
+            description=model.description,
+            starts_at=model.starts_at,
+            ends_at=model.ends_at,
+            venue=model.venue,
+            status=EventStatus(model.status),
+            version=model.version,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+            published_at=model.published_at,
+        )

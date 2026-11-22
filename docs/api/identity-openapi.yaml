@@ -1,0 +1,255 @@
+openapi: 3.1.0
+info:
+  title: Ticketera — Identity Service
+  version: 0.1.0-propuesta
+  description: PROPUESTA para revisión grupal. Roles ADMIN/EVENT_OWNER/CUSTOMER; JWT RS256; issuer propuesto ticketera-identity,
+    audience pública ticketera-api; audience interna ticketera-internal. TTL, alta privilegiada y rotación por ratificar.
+servers:
+- url: http://localhost
+  description: URL lógica del servicio; configurar puerto por despliegue
+tags:
+- name: Auth
+- name: Users
+paths:
+  /v1/auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Registrar cliente
+      description: Registro público asigna únicamente CUSTOMER; ADMIN y EVENT_OWNER requieren alta administrativa
+        fuera de este endpoint.
+      operationId: registerCustomer
+      parameters:
+      - &id001
+        name: X-Correlation-ID
+        in: header
+        required: false
+        description: Identificador opcional de correlación; si falta, el servicio lo genera
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '409':
+          description: Email registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': &id002
+          description: Error de validación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/auth/login:
+    post:
+      tags:
+      - Auth
+      summary: Autenticar y emitir JWT
+      operationId: login
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token de acceso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': *id002
+  /v1/users/me:
+    get:
+      tags:
+      - Users
+      summary: Consultar usuario autenticado
+      operationId: getMe
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Falta autenticación o token inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /.well-known/jwks.json:
+    get:
+      tags:
+      - Auth
+      summary: Claves públicas para verificar JWT
+      description: Solo claves públicas; nunca publicar la clave privada.
+      operationId: getJwks
+      responses:
+        '200':
+          description: Conjunto JWKS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Jwks'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT RS256; verificar iss, aud, exp, sub, kid y roles. Para rutas internas usar token de servicio
+        con audiencia interna.
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - correlationId
+      properties:
+        code:
+          type: string
+          description: Código estable para manejo por cliente
+        message:
+          type: string
+        correlationId:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - email
+      - password
+      - displayName
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          writeOnly: true
+    User:
+      type: object
+      required:
+      - id
+      - email
+      - displayName
+      - roles
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+            enum:
+            - ADMIN
+            - EVENT_OWNER
+            - CUSTOMER
+          minItems: 1
+        createdAt:
+          type: string
+          format: date-time
+    TokenResponse:
+      type: object
+      required:
+      - accessToken
+      - tokenType
+      - expiresIn
+      properties:
+        accessToken:
+          type: string
+          description: JWT RS256
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Segundos hasta vencimiento
+    Jwks:
+      type: object
+      required:
+      - keys
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            required:
+            - kty
+            - kid
+            - alg
+            - use
+            properties:
+              kty:
+                type: string
+              kid:
+                type: string
+              alg:
+                type: string
+                const: RS256
+              use:
+                type: string
+                const: sig
+              n:
+                type: string
+              e:
+                type: string
