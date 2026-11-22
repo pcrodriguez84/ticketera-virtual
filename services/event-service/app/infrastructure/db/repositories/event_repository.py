@@ -65,6 +65,30 @@ class SqlAlchemyEventRepository(EventRepository):
         self.session.refresh(model)
         return self._to_record(model)
 
+    def publish_if_draft(
+        self, event_id: UUID, *, expected_version: int, published_at, updated_at
+    ) -> EventRecord | None:
+        stmt = (
+            select(EventModel)
+            .where(
+                EventModel.id == event_id,
+                EventModel.status == EventStatus.DRAFT.value,
+                EventModel.version == expected_version,
+            )
+            .with_for_update()
+        )
+        model = self.session.scalars(stmt).first()
+        if model is None:
+            self.session.rollback()
+            return None
+        model.status = EventStatus.PUBLISHED.value
+        model.published_at = published_at
+        model.updated_at = updated_at
+        model.version = model.version + 1
+        self.session.commit()
+        self.session.refresh(model)
+        return self._to_record(model)
+
     def _count(self, filters: tuple) -> int:
         stmt = select(func.count()).select_from(EventModel).where(*filters)
         return int(self.session.scalar(stmt) or 0)

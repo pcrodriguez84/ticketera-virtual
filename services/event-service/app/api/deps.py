@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.application.ports.event_repository import EventRepository
+from app.application.ports.sales_readiness import SalesReadinessClient
+from app.application.ports.service_token_provider import ServiceTokenProvider
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, new_correlation_id
 from app.infrastructure.auth.jwt import JWTVerifier
@@ -14,6 +16,10 @@ from app.infrastructure.db.repositories.event_repository import (
     SqlAlchemyEventRepository,
 )
 from app.infrastructure.db.session import get_engine, get_session_factory
+from app.infrastructure.sales.readiness_http_client import HttpSalesReadinessClient
+from app.infrastructure.sales.service_token_provider import (
+    ConfiguredServiceTokenProvider,
+)
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
@@ -137,3 +143,23 @@ def get_event_repository(session: DbSessionDep) -> EventRepository:
 
 
 EventRepositoryDep = Annotated[EventRepository, Depends(get_event_repository)]
+
+
+def get_service_token_provider(settings: SettingsDep) -> ServiceTokenProvider:
+    return ConfiguredServiceTokenProvider(settings)
+
+
+ServiceTokenProviderDep = Annotated[
+    ServiceTokenProvider, Depends(get_service_token_provider)
+]
+
+
+def get_sales_readiness_client(
+    settings: SettingsDep, token_provider: ServiceTokenProviderDep
+) -> SalesReadinessClient:
+    return HttpSalesReadinessClient(settings, token_provider)
+
+
+SalesReadinessClientDep = Annotated[
+    SalesReadinessClient, Depends(get_sales_readiness_client)
+]

@@ -36,3 +36,12 @@ class EventRepository(Protocol):
     ) -> tuple[list[EventRecord], int]: ...
 
     def update(self, event: EventRecord) -> EventRecord: ...
+
+    def publish_if_draft(
+        self,
+        event_id: UUID,
+        *,
+        expected_version: int,
+        published_at: datetime,
+        updated_at: datetime,
+    ) -> EventRecord | None: ...

@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 
 from app.api.deps import AuthenticatedUser
 from app.application.ports.event_repository import EventRecord, EventRepository
+from app.application.ports.sales_readiness import SalesReadinessClient
 from app.core.errors import AppError
 from app.domain.event import EventStatus, validate_event_window
 from app.schemas.event import Event, EventCreate, EventList, EventPatch, Venue
@@ -174,3 +175,76 @@ def get_internal_event(event_id: UUID, repo: EventRepository):
             status_code=404, code="EVENT_NOT_FOUND", message="Event not found"
         )
     return _to_internal_schema(record)
+
+
+def publish_event(
+    event_id: UUID,
+    actor: AuthenticatedUser,
+    repo: EventRepository,
+    sales_readiness: SalesReadinessClient,
+    *,
+    correlation_id: str,
+) -> Event:
+    record = repo.get_by_id(event_id)
+    if record is None:
+        raise AppError(
+            status_code=404, code="EVENT_NOT_FOUND", message="Event not found"
+        )
+
+    # Authorization before revealing publish state/idempotent result.
+    if not _can_manage(actor):
+        raise AppError(status_code=403, code="FORBIDDEN", message="Insufficient role")
+    if record.owner_id != actor.user_id and not _is_admin(actor):
+        raise AppError(status_code=403, code="FORBIDDEN", message="Access denied")
+
+    if record.status == EventStatus.PUBLISHED:
+        return _to_schema(record)
+
+    if record.status != EventStatus.DRAFT:
+        raise AppError(
+            status_code=409,
+            code="EVENT_NOT_EDITABLE",
+            message="Event cannot be published in its current state",
+        )
+
+    expected_version = record.version
+    readiness = sales_readiness.get_inventory_readiness(
+        event_id, correlation_id=correlation_id
+    )
+    if not readiness.ready:
+        raise AppError(
+            status_code=409,
+            code="EVENT_NOT_READY",
+            message="Event inventory is not ready for publication",
+        )
+
+    now = _now_utc()
+    published = repo.publish_if_draft(
+        event_id,
+        expected_version=expected_version,
+        published_at=now,
+        updated_at=now,
+    )
+    if published is not None:
+        return _to_schema(published)
+
+    current = repo.get_by_id(event_id)
+    if current is None:
+        raise AppError(
+            status_code=404, code="EVENT_NOT_FOUND", message="Event not found"
+        )
+    if current.owner_id != actor.user_id and not _is_admin(actor):
+        raise AppError(status_code=403, code="FORBIDDEN", message="Access denied")
+    if current.status == EventStatus.PUBLISHED:
+        return _to_schema(current)
+    if current.status == EventStatus.DRAFT and current.version != expected_version:
+        raise AppError(
+            status_code=409,
+            code="EVENT_CONFLICT",
+            message="Event was modified during publication; retry required",
+        )
+    raise AppError(
+        status_code=409,
+        code="EVENT_NOT_EDITABLE",
+        message="Event cannot be published in its current state",
+    )

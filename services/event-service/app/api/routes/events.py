@@ -9,6 +9,7 @@ from app.api.deps import (
     CurrentServiceDep,
     EventRepositoryDep,
     JWTVerifierDep,
+    SalesReadinessClientDep,
     SettingsDep,
     get_current_user,
 )
@@ -105,3 +106,16 @@ def get_internal_event(
     repo: EventRepositoryDep,
 ) -> InternalEvent:
     return use_cases.get_internal_event(id, repo)
+
+
+@router.post("/v1/events/{id}/publish", response_model=Event)
+def publish_event(
+    id: UUID,
+    correlation_id: CorrelationIdDep,
+    actor: RequiredUserDep,
+    repo: EventRepositoryDep,
+    sales_readiness: SalesReadinessClientDep,
+) -> Event:
+    return use_cases.publish_event(
+        id, actor, repo, sales_readiness, correlation_id=correlation_id
+    )

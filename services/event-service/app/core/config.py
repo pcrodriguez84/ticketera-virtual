@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     jwt_jwks_cache_ttl_seconds: int = 300
     jwt_algorithms: tuple[str, ...] = ("RS256",)
 
+    sales_base_url: str = "http://sales-service:8000"
+    sales_readiness_timeout_seconds: float = 3.0
+    service_token: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:
