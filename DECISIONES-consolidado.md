@@ -3,7 +3,7 @@
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
 **Última actualización:** 22/11/2026
-**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–3) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, publicación RabbitMQ, JWT/JWKS real y aprobación grupal de contratos permanecen pendientes.
+**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–4) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, publicación RabbitMQ, integración JWKS real con Identity y aprobación grupal de contratos permanecen pendientes.
 **Primera entrega:** 25/11/2026
 
 ## Propósito
@@ -25,8 +25,8 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Infraestructura:** base Docker Compose/Dev Container implementada y verificada localmente en etapas previas (ver antecedentes del 17/11 y actualización del 20/11).
 - **Contratos preliminares:** se elaboraron contratos contract-first en `docs/` para Etapa I; su estado es **propuesto, pendiente de revisión y aprobación grupal**.
 - **OpenSpec:** existe el cambio `openspec/changes/etapa-1-core-ticketera/` con `proposal.md`, `design.md`, `tasks.md` y dos specs; `openspec validate etapa-1-core-ticketera` fue reportado como exitoso y sin advertencias.
-- **Implementación:** en `feature/event-service` se incorporó el commit local `97515c6` (`feat(event): incorporar API, persistencia y contratos propuestos`, 51 archivos, 3409 inserciones) con Event Service en Etapas 1–3. No hay evidencia en este documento de auditoría independiente completa; los resultados de pruebas se registran como informados por la ejecución del agente y verificados por comandos reproducibles en el entorno de trabajo.
-- **Pendiente:** Identity/Sales reales, JWT RS256/JWKS real, publicación de eventos, RabbitMQ/outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
+- **Implementación:** en `feature/event-service` se incorporó el commit local `97515c6` (`feat(event): incorporar API, persistencia y contratos propuestos`, 51 archivos, 3409 inserciones) con Event Service en Etapas 1–3; posteriormente se registró la Etapa 4 (seguridad JWT/JWKS) en el commit `58c9e9e`. No hay evidencia en este documento de auditoría independiente completa; los resultados de pruebas se registran como informados por la ejecución del agente y verificados por comandos reproducibles en el entorno de trabajo.
+- **Pendiente:** Identity/Sales reales, integración JWKS real con Identity, publicación de eventos, RabbitMQ/outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos y decisiones de seguridad interna.
 
 ## Antecedentes de infraestructura comprobados al 17/11/2026
 
@@ -297,11 +297,11 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Consecuencias.** La IA no sustituye aprobación grupal, revisión de seguridad, ni validación de contratos. Los resultados de pruebas ejecutadas por agente se registran como evidencia operativa, no como certificación externa.
 
-## ADR-018 — Implementación incremental de Event Service (Etapas 1–3)
+## ADR-018 — Implementación incremental de Event Service (Etapas 1–4)
 
-**Estado:** Implementada parcialmente en `feature/event-service`, commit local `97515c6`; pendiente revisión/integración.
+**Estado:** Implementada parcialmente en `feature/event-service`, commits locales `97515c6` (Etapas 1–3) y `58c9e9e` (Etapa 4, seguridad JWT/JWKS); pendiente revisión/integración.
 
-**Decisión.** Implementar Event Service por etapas acotadas dentro de `services/event-service/`, priorizando esqueleto, persistencia y API/use cases, dejando publicación/integraciones externas para etapas posteriores.
+**Decisión.** Implementar Event Service por etapas acotadas dentro de `services/event-service/`, priorizando esqueleto, persistencia, API/use cases y seguridad, dejando publicación/integraciones externas para etapas posteriores.
 
 **Etapa 1 — Esqueleto.** Estructura base, `pyproject.toml`, `app/main.py`, `app/core/config.py`, `app/core/errors.py`, `app/api/deps.py`, tests base. Dependencias instaladas en venv temporal `/tmp/event-service-venv` durante la ejecución reportada.
 
@@ -309,9 +309,25 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Etapa 3 — API y casos de uso.** DTOs Pydantic, handlers uniformes `ErrorResponse`, dependencia de autenticación fail-closed reemplazable, endpoints `POST/GET /v1/events`, `GET/PATCH /v1/events/{id}`, casos de uso separados y extensión de repositorio para paginación/conteo.
 
-**Fuera de alcance en estas etapas.** Publish endpoint, RabbitMQ, Transactional Outbox, JWT RS256/JWKS real contra Identity, integración real con Sales, cambios en Compose/CI.
+**Etapa 4 — Seguridad JWT/JWKS.** Validación JWT RS256 con claves públicas obtenidas mediante JWKS; verificación de firma, expiración, issuer, audience, subject y roles; autenticación diferenciada para usuarios y microservicios; caché/reutilización de cliente JWKS con TTL/timeout; política fail-closed; diferenciación de errores 401 (token inválido/malformado/kid desconocido/claims inválidos) y 503 (proveedor JWKS no disponible/configuración JWKS indisponible); protección del endpoint interno `GET /internal/v1/events/{id}` con audiencia interna y rol `SERVICE`. Pruebas con claves RSA y JWKS simulado; sin claves privadas reales en el repositorio.
 
-**Consecuencias.** El servicio tiene base funcional parcial para gestión de eventos; no cubre el flujo completo Etapa I.
+**Fuera de alcance en estas etapas.** Publish endpoint, RabbitMQ, Transactional Outbox, integración JWKS real con Identity, integración real con Sales, cambios en Compose/CI.
+
+**Consecuencias.** El servicio tiene base funcional parcial para gestión de eventos con controles de autenticación/autorización; no cubre el flujo completo Etapa I ni la integración segura real entre servicios.
+
+## ADR-019 — Seguridad JWT/JWKS y autenticación interna de servicio (propuesta)
+
+**Estado:** Implementada parcialmente en Event Service (Etapa 4, commit `58c9e9e`); **propuesta pendiente de revisión y ratificación grupal**.
+
+**Decisión/propuesta.** En Event Service, validar JWT RS256 mediante JWKS, aplicando verificación de firma, `exp`, `iss`, `aud`, `sub`, `kid`/clave y roles. Diferenciar autenticación de usuarios (`aud=ticketera-api`, `sub` UUID, roles `ADMIN`/`EVENT_OWNER`/`CUSTOMER`) de autenticación de microservicios (`aud=ticketera-internal`, rol `SERVICE`, `sub` string no vacío). Mantener política fail-closed.
+
+**Motivación.** Cumplir ADR-012 con controles concretos antes de integrar Identity/Sales, reduciendo riesgo de accesos indebidos y dejando explícitas las reglas de seguridad.
+
+**Alternativas.** Validación local sin JWKS; introspección centralizada por request; compartir secretos simétricos entre servicios. Se descartan por acoplamiento, carga o menor alineación con la propuesta RS256/JWKS.
+
+**Consecuencias.** Se requiere definir y aprobar contrato exacto de tokens internos (formato de `sub`, claim `role`/`roles`, audiencias, emisor y emisión de credenciales). La implementación actual usa JWKS simulado en pruebas; la integración real con Identity queda pendiente.
+
+**Pendiente de aprobación grupal.** Formato definitivo de tokens internos de microservicio; uso de `sub` no UUID para servicios; claim `SERVICE` en `roles` o `role`; audiencias/issuer definitivos; mapeo final de errores ante fallos JWKS (503) vs. errores de validación/token (401).
 
 ## Bitácora de implementación y pruebas
 
@@ -322,8 +338,17 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Etapa 1 (inicial) | 8 passed | Ejecución en `/tmp/event-service-venv` |
 | Etapa 2 | 20 passed, 1 warning | `ruff check .`, `ruff format --check .`, `pip check` reportados OK |
 | Etapa 3 | 37 passed, 1 warning | `ruff check .`, `ruff format --check .`, `pip check` reportados OK |
+| Etapa 4 (seguridad JWT/JWKS) | 56 passed, 1 warning | `ruff check .` OK; `ruff format --check .` OK; `pip check` OK; pruebas con RSA/JWKS simulado |
 
 **Warning observado:** `StarletteDeprecationWarning: Using 'httpx' with 'starlette.testclient' is deprecated; install 'httpx2' instead.` Registrado como deuda técnica/observación de compatibilidad; no bloqueó las pruebas reportadas.
+
+### Etapa 4 — Seguridad JWT/JWKS (registro)
+
+- **Implementación:** autenticación JWT RS256 con validación mediante JWKS; verificación de firma, expiración, issuer, audience, subject y roles.
+- **Diferenciación de actores:** usuarios autenticados vs. microservicios; endpoint interno `GET /internal/v1/events/{id}` protegido con token de servicio (`aud` interna, rol `SERVICE`).
+- **Robustez/fail-closed:** caché y reutilización de cliente JWKS con TTL/timeout; errores 401 para tokens inválidos/malformados/kid desconocido/claims inválidos y 503 cuando el proveedor JWKS no está disponible o falta configuración JWKS.
+- **Pruebas:** claves RSA y servidor/JWKS simulado en tests; sin claves privadas reales en el repositorio. Cobertura agregada para tokens válidos, vencidos, firma incorrecta, issuer/audience incorrectos, rol insuficiente, usuario ajeno, token de usuario en endpoint interno, `kid` desconocido, token malformado, JWKS caído y cacheo JWKS.
+- **Proceso:** uso de OpenCode con Big Pickle para implementación; posterior revisión humana con correcciones de seguridad antes de cerrar la etapa.
 
 ### Casos de revisión humana
 
@@ -345,28 +370,30 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 | Ítem | Estado observado / reportado |
 |---|---|
-| Rama actual | `feature/event-service` (observado en `git branch --show-current`) |
-| Último commit local | `97515c6` — `feat(event): incorporar API, persistencia y contratos propuestos` (observado en `git log`) |
-| Alcance commit | 51 archivos, 3409 inserciones (observado en `git show --stat`) |
+| Rama actual | `feature/event-service` |
+| Commit Etapas 1–3 | `97515c6` — `feat(event): incorporar API, persistencia y contratos propuestos` (51 archivos, 3409 inserciones) |
+| Commit Etapa 4 | `58c9e9e` — registrado por el usuario como finalización de Etapa 4 (seguridad JWT/JWKS) en `feature/event-service` |
 | Remoto | No se afirma push a remoto en este documento; verificar antes de PR |
 | Integración a `test` | Requiere PR y revisión humana/equipo; no realizada |
 
 ## Inconsistencias detectadas y limitaciones
 
 - **`ErrorResponse` en OpenAPI generado:** la implementación expone errores uniformes mediante handlers FastAPI (`app/core/errors.py`), pero el chequeo de contrato reportado indicó que `ErrorResponse` no aparece como componente en el OpenAPI generado por la app. Los contratos propuestos en `docs/api/*` sí contemplan esquemas de error; se requiere verificación/corrección de generación OpenAPI o alineación documental.
-- **Endpoints fuera de alcance:** `POST /v1/events/{id}/publish` y endpoints internos de readiness no están implementados por diseño en Etapas 1–3; no deben considerarse disponibles.
+- **Endpoints fuera de alcance:** `POST /v1/events/{id}/publish` y endpoints internos de readiness no están implementados por diseño en Etapas 1–4; no deben considerarse disponibles.
 - **Validación OpenSpec:** `openspec validate etapa-1-core-ticketera` fue ejecutada y resultó válida al 22/11/2026; mantener la validación como evidencia repetible, no como aprobación funcional.
 - **Pruebas reportadas por agente:** los conteos de tests, Ruff y `pip check` se registran según ejecución reportada en el entorno de trabajo; este documento no reemplaza evidencia adjunta en PR/CI.
 - **DB local:** la migración sobre `ticketera` local fue reportada como limitada al esquema `events`; no se realizó auditoría exhaustiva independiente en este documento.
 - **`.env` local:** contiene credenciales de desarrollo local; no debe versionarse ni exponerse. La configuración debe seguir el patrón `.env.example` sin secretos reales.
 - **Contratos/specs:** permanecen **propuestos y pendientes de aprobación grupal** aunque existan en el repositorio y haya implementación parcial.
+- **Contrato de tokens internos pendiente:** `docs/api/identity-openapi.yaml` no define explícitamente formato/claims de tokens de servicio. La Etapa 4 asumió provisionalmente `aud=ticketera-internal`, rol `SERVICE` y `sub` string no vacío para servicios; requiere ratificación grupal.
+- **Mapeo de errores JWKS:** la implementación distingue 401 (token inválido) y 503 (JWKS no disponible/configuración faltante); este mapeo debe confirmarse con el contrato y el criterio operativo del equipo.
 
 ## Próximos pasos para la revisión y la implementación
 
 1. **Revisión humana del código y docs:** revisar `DECISIONES-consolidado.md`, contratos propuestos, OpenSpec y `services/event-service/` antes de cualquier integración.
 2. **Aprobación grupal de contratos:** revisar y ratificar `docs/contracts-etapa-1.md`, OpenAPI YAML y `event.published.v1.schema.json`; registrar acuerdo u objeciones en PR/reunión.
 3. **Alinear OpenAPI generado vs. contrato:** corregir/verificar componente `ErrorResponse` y discrepancias entre FastAPI/OpenAPI generado y contratos propuestos.
-4. **Seguridad real:** implementar JWT RS256/JWKS con Identity, roles y autorización por propiedad según ADR-012; eliminar supuestos fail-closed de placeholder solo cuando exista integración segura.
+4. **Seguridad interna/Identity:** ratificar formato de tokens internos de microservicio (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna), y luego integrar JWKS real con Identity según ADR-012/ADR-019.
 5. **Integración Sales/Event:** definir e implementar inventory-readiness/publicación; coordinar contrato interno y manejo de fallos.
 6. **Publicación confiable:** evaluar/implementar RabbitMQ + Transactional Outbox para `event.published.v1` según ADR-007 y design.
 7. **Infra y CI:** integrar Event Service a `compose.yaml` cuando corresponda, agregar GitHub Actions con Ruff/pytest/tests de integración/validación OpenAPI.
@@ -385,6 +412,9 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | OpenSpec `etapa-1-core-ticketera` | Artefactos presentes; validación CLI reportada OK | Equipo | 22/11/2026 (registro) | No implica aprobación grupal ni implementación completa |
 | Desarrollo asistido por IA | Aplicado con alcance acotado a Event Service | Equipo | 22/11/2026 (registro) | Revisión humana obligatoria antes de integración |
 | Event Service Etapas 1–3 | Implementación parcial en `feature/event-service` | Equipo | 22/11/2026 (registro) | Commit local `97515c6`; pendiente PR/revisión |
+| Event Service Etapa 4 (JWT/JWKS) | Implementada y revisada; pendiente ratificación grupal | Equipo | 22/11/2026 (registro) | Commit `58c9e9e`; 56 passed, 1 warning, Ruff/pip check OK reportados |
+| Tokens internos de microservicio | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | Definir `sub`, claim `SERVICE`/roles, `iss`, `aud` interna y emisión |
+| Tratamiento de errores JWKS | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | 401 token inválido; 503 JWKS no disponible/configuración faltante |
 | Caso A dependencia httpx/httpx2 | Corregido por revisión humana | Equipo | 22/11/2026 (registro) | `httpx>=0.28,<1.0`; pruebas post-cambio reportadas OK |
 | Caso B migración en DB local | Lección aprendida registrada | Equipo | 22/11/2026 (registro) | Sin autorización explícita previa; no usar DB compartida sin aprobación |
 | Evento asíncrono y RabbitMQ | Evento `event.published.v1` propuesto; implementación pendiente | Equipo | — | Confirmar contrato, productor, consumidor y fallos |
@@ -399,7 +429,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
-- Las ADR-016 a ADR-018 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA y la implementación parcial de Event Service; no reemplazan ni eliminan ADR previas.
+- Las ADR-016 a ADR-019 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service y la propuesta de seguridad JWT/JWKS/auth interna; no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento
