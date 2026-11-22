@@ -2,8 +2,8 @@
 
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
-**Última actualización:** 20/11/2026  
-**Estado:** Documento vivo; 15 decisiones técnicas definidas durante la planificación de la Etapa I, **pendientes de revisión y ratificación formal por los tres integrantes**. Infraestructura inicial implementada; microservicios de negocio pendientes.  
+**Última actualización:** 22/11/2026
+**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–3) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, publicación RabbitMQ, JWT/JWKS real y aprobación grupal de contratos permanecen pendientes.
 **Primera entrega:** 25/11/2026
 
 ## Propósito
@@ -19,6 +19,14 @@ Registrar **qué decidimos, por qué, qué alternativas consideramos y qué cons
 El TP consiste en una ticketera virtual para publicar eventos y vender entradas. Durante la cursada se abordaron microservicios, comunicación asíncrona, contratos OpenAPI, desarrollo guiado por especificaciones y agentes de IA, DDD, EDA y patrones como Saga. Priorizamos un entorno **demostrable, reproducible y evolutivo** antes de generar servicios de negocio sin acordar sus límites y contratos.
 
 Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integrantes; (3) simplicidad operativa; (4) trazabilidad; (5) pruebas y métricas; (6) posibilidad de revisar decisiones sin rehacer todo.
+
+## Actualización de estado al 22/11/2026
+
+- **Infraestructura:** base Docker Compose/Dev Container implementada y verificada localmente en etapas previas (ver antecedentes del 17/11 y actualización del 20/11).
+- **Contratos preliminares:** se elaboraron contratos contract-first en `docs/` para Etapa I; su estado es **propuesto, pendiente de revisión y aprobación grupal**.
+- **OpenSpec:** existe el cambio `openspec/changes/etapa-1-core-ticketera/` con `proposal.md`, `design.md`, `tasks.md` y dos specs; `openspec validate etapa-1-core-ticketera` fue reportado como exitoso y sin advertencias.
+- **Implementación:** en `feature/event-service` se incorporó el commit local `97515c6` (`feat(event): incorporar API, persistencia y contratos propuestos`, 51 archivos, 3409 inserciones) con Event Service en Etapas 1–3. No hay evidencia en este documento de auditoría independiente completa; los resultados de pruebas se registran como informados por la ejecución del agente y verificados por comandos reproducibles en el entorno de trabajo.
+- **Pendiente:** Identity/Sales reales, JWT RS256/JWKS real, publicación de eventos, RabbitMQ/outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
 
 ## Antecedentes de infraestructura comprobados al 17/11/2026
 
@@ -259,15 +267,110 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Consecuencias.** Registrar respuestas normales y fallos, incluidos errores de autenticación, sin contraseñas ni JWT completos; los logs de stdout requieren una política de retención a definir para uso histórico.
 
+## ADR-016 — Contratos contract-first y SDD/OpenSpec como artefactos de planificación
+
+**Estado:** Aplicada parcialmente como práctica de trabajo en `feature/event-service`; **propuesta pendiente de revisión y aprobación grupal**.
+
+**Decisión/propuesta.** Elaborar contratos HTTP/eventos antes o en paralelo controlado con la implementación, y usar OpenSpec/SDD para registrar intención, diseño, tareas y specs del cambio `etapa-1-core-ticketera`. Los artefactos contract-first y OpenSpec orientan la implementación, pero **no implican aprobación grupal por el solo hecho de estar en el repositorio**.
+
+**Motivación.** Reducir ambigüedad entre servicios, dar trazabilidad a decisiones y habilitar desarrollo asistido por IA con alcance acotado.
+
+**Artefactos verificados en repositorio (22/11/2026).**
+- Contratos propuestos: `docs/contracts-etapa-1.md`, `docs/api/events-openapi.yaml`, `docs/api/identity-openapi.yaml`, `docs/api/sales-openapi.yaml`, `docs/events/event.published.v1.schema.json`.
+- OpenSpec: `openspec/changes/etapa-1-core-ticketera/proposal.md`, `design.md`, `tasks.md`, `specs/event-management/spec.md`, `specs/event-publication-integration/spec.md`.
+- Validación OpenSpec: se ejecutó `openspec validate etapa-1-core-ticketera` en `/workspace`; resultado observado: `Change 'etapa-1-core-ticketera' is valid`.
+
+**Consecuencias.** Los contratos pueden requerir ajustes tras revisión humana/grupal. Cualquier discrepancia entre contrato propuesto e implementación debe registrarse explícitamente (ver inconsistencias detectadas).
+
+## ADR-017 — Desarrollo asistido por IA con alcance acotado y revisión humana
+
+**Estado:** Aplicada en la implementación parcial de Event Service; política de equipo pendiente.
+
+**Decisión/propuesta.** Permitir uso de agentes de IA para análisis, generación de código, pruebas y documentación, con restricciones explícitas de alcance y revisión humana obligatoria antes de integración.
+
+**Alcance aplicado en Etapas 1–3 de Event Service.**
+- Modificaciones limitadas a `services/event-service/`.
+- No se modificaron `docs/contracts*`, `docs/api/*`, `docs/events/*`, `openspec/`, `compose.yaml`, ni servicios Identity/Sales.
+- Sin commit/push automático como criterio de cierre; cambios sujetos a revisión humana.
+
+**Motivación.** Acelerar implementación manteniendo trazabilidad y control de riesgo.
+
+**Consecuencias.** La IA no sustituye aprobación grupal, revisión de seguridad, ni validación de contratos. Los resultados de pruebas ejecutadas por agente se registran como evidencia operativa, no como certificación externa.
+
+## ADR-018 — Implementación incremental de Event Service (Etapas 1–3)
+
+**Estado:** Implementada parcialmente en `feature/event-service`, commit local `97515c6`; pendiente revisión/integración.
+
+**Decisión.** Implementar Event Service por etapas acotadas dentro de `services/event-service/`, priorizando esqueleto, persistencia y API/use cases, dejando publicación/integraciones externas para etapas posteriores.
+
+**Etapa 1 — Esqueleto.** Estructura base, `pyproject.toml`, `app/main.py`, `app/core/config.py`, `app/core/errors.py`, `app/api/deps.py`, tests base. Dependencias instaladas en venv temporal `/tmp/event-service-venv` durante la ejecución reportada.
+
+**Etapa 2 — Persistencia.** SQLAlchemy 2 + psycopg + Alembic; modelo/repositorio/puerto para `events`; migración `0001_create_events.py`; tests unitarios e integración con DB temporal aislada.
+
+**Etapa 3 — API y casos de uso.** DTOs Pydantic, handlers uniformes `ErrorResponse`, dependencia de autenticación fail-closed reemplazable, endpoints `POST/GET /v1/events`, `GET/PATCH /v1/events/{id}`, casos de uso separados y extensión de repositorio para paginación/conteo.
+
+**Fuera de alcance en estas etapas.** Publish endpoint, RabbitMQ, Transactional Outbox, JWT RS256/JWKS real contra Identity, integración real con Sales, cambios en Compose/CI.
+
+**Consecuencias.** El servicio tiene base funcional parcial para gestión de eventos; no cubre el flujo completo Etapa I.
+
+## Bitácora de implementación y pruebas
+
+### Resultados reportados por ejecución del agente
+
+| Etapa | Resultado reportado | Observaciones |
+|---|---:|---|
+| Etapa 1 (inicial) | 8 passed | Ejecución en `/tmp/event-service-venv` |
+| Etapa 2 | 20 passed, 1 warning | `ruff check .`, `ruff format --check .`, `pip check` reportados OK |
+| Etapa 3 | 37 passed, 1 warning | `ruff check .`, `ruff format --check .`, `pip check` reportados OK |
+
+**Warning observado:** `StarletteDeprecationWarning: Using 'httpx' with 'starlette.testclient' is deprecated; install 'httpx2' instead.` Registrado como deuda técnica/observación de compatibilidad; no bloqueó las pruebas reportadas.
+
+### Casos de revisión humana
+
+#### Caso A — Corrección de dependencia de testing
+- **Hallazgo:** en Etapa 1 se agregó inicialmente `httpx2`.
+- **Revisión humana:** se reemplazó por `httpx>=0.28,<1.0` en `services/event-service/pyproject.toml`.
+- **Estado actual verificado en repo:** `pyproject.toml` contiene `httpx>=0.28,<1.0`.
+- **Resultado post-cambio reportado:** 8 passed; `ruff check .` OK; `ruff format --check .` OK; `pip check` OK.
+
+#### Caso B — Migración aplicada en DB local existente (lección aprendida)
+- **Evento:** durante Etapa 2 se ejecutó `alembic upgrade head` sobre la base local existente `ticketera`.
+- **Efecto reportado:** creó únicamente objetos del esquema `events` (`events.alembic_version`, `events.events`); no se reportó eliminación de volúmenes.
+- **Autorización:** no hubo autorización humana explícita para aplicar migraciones sobre la DB local existente.
+- **Clasificación:** lección aprendida / incidente de proceso sin pérdida de datos reportada.
+- **Medida adoptada en pruebas:** integración usó bases temporales aisladas `event_service_test_*` creadas y eliminadas por fixtures.
+- **Acción pendiente:** definir política explícita de aprobación antes de ejecutar migraciones fuera de DBs temporales/entornos descartables.
+
+## Estado de Git / PR
+
+| Ítem | Estado observado / reportado |
+|---|---|
+| Rama actual | `feature/event-service` (observado en `git branch --show-current`) |
+| Último commit local | `97515c6` — `feat(event): incorporar API, persistencia y contratos propuestos` (observado en `git log`) |
+| Alcance commit | 51 archivos, 3409 inserciones (observado en `git show --stat`) |
+| Remoto | No se afirma push a remoto en este documento; verificar antes de PR |
+| Integración a `test` | Requiere PR y revisión humana/equipo; no realizada |
+
+## Inconsistencias detectadas y limitaciones
+
+- **`ErrorResponse` en OpenAPI generado:** la implementación expone errores uniformes mediante handlers FastAPI (`app/core/errors.py`), pero el chequeo de contrato reportado indicó que `ErrorResponse` no aparece como componente en el OpenAPI generado por la app. Los contratos propuestos en `docs/api/*` sí contemplan esquemas de error; se requiere verificación/corrección de generación OpenAPI o alineación documental.
+- **Endpoints fuera de alcance:** `POST /v1/events/{id}/publish` y endpoints internos de readiness no están implementados por diseño en Etapas 1–3; no deben considerarse disponibles.
+- **Validación OpenSpec:** `openspec validate etapa-1-core-ticketera` fue ejecutada y resultó válida al 22/11/2026; mantener la validación como evidencia repetible, no como aprobación funcional.
+- **Pruebas reportadas por agente:** los conteos de tests, Ruff y `pip check` se registran según ejecución reportada en el entorno de trabajo; este documento no reemplaza evidencia adjunta en PR/CI.
+- **DB local:** la migración sobre `ticketera` local fue reportada como limitada al esquema `events`; no se realizó auditoría exhaustiva independiente en este documento.
+- **`.env` local:** contiene credenciales de desarrollo local; no debe versionarse ni exponerse. La configuración debe seguir el patrón `.env.example` sin secretos reales.
+- **Contratos/specs:** permanecen **propuestos y pendientes de aprobación grupal** aunque existan en el repositorio y haya implementación parcial.
+
 ## Próximos pasos para la revisión y la implementación
 
-1. Compartir y revisar con los tres integrantes el presente registro y dejar constancia de la aprobación o de las observaciones; la confirmación en una conversación no es una aprobación grupal ni un merge del repositorio.
-2. Incorporar `openspec/changes/etapa-1-core-ticketera/{proposal.md,specs/,design.md,tasks.md}` y alinear los artefactos con las ADR una vez revisadas por el equipo.
-3. Concretar contratos OpenAPI y del mensaje `event.published.v1`; definir autenticación de llamadas internas y seguridad de RabbitMQ.
-4. Definir reglas pendientes: creación de administradores y event owners, expiración de reservas, estados de compra, asignación de capacidad, rotación de JWT y manejo de fallos parciales.
-5. Crear migraciones y permisos independientes para `identity`, `events` y `sales`; verificar conexión autenticada a PostgreSQL y publicación/consumo RabbitMQ.
-6. Implementar los tres servicios en ramas `feature/*`, pruebas de concurrencia e idempotencia, maquetas de interfaz y documentación del proceso.
-7. Preparar GitHub Actions con Ruff, pytest, tests de integración y validación OpenAPI, más el `CONTRIBUTE.md` requerido por la consigna.
+1. **Revisión humana del código y docs:** revisar `DECISIONES-consolidado.md`, contratos propuestos, OpenSpec y `services/event-service/` antes de cualquier integración.
+2. **Aprobación grupal de contratos:** revisar y ratificar `docs/contracts-etapa-1.md`, OpenAPI YAML y `event.published.v1.schema.json`; registrar acuerdo u objeciones en PR/reunión.
+3. **Alinear OpenAPI generado vs. contrato:** corregir/verificar componente `ErrorResponse` y discrepancias entre FastAPI/OpenAPI generado y contratos propuestos.
+4. **Seguridad real:** implementar JWT RS256/JWKS con Identity, roles y autorización por propiedad según ADR-012; eliminar supuestos fail-closed de placeholder solo cuando exista integración segura.
+5. **Integración Sales/Event:** definir e implementar inventory-readiness/publicación; coordinar contrato interno y manejo de fallos.
+6. **Publicación confiable:** evaluar/implementar RabbitMQ + Transactional Outbox para `event.published.v1` según ADR-007 y design.
+7. **Infra y CI:** integrar Event Service a `compose.yaml` cuando corresponda, agregar GitHub Actions con Ruff/pytest/tests de integración/validación OpenAPI.
+8. **Proceso Git:** abrir PR desde `feature/event-service` a `test` con evidencia de pruebas, sin push/merge automático; no borrar historial.
 
 ## Registro de propuestas y acuerdos del equipo
 
@@ -278,13 +381,17 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Alcance de la primera entrega | Propuesta técnica para revisión | Equipo | — | Entrega prevista para el 25/11/2026 |
 | Tres microservicios y límites DDD | Seleccionados en planificación; ratificación grupal pendiente | Equipo | 18/11/2026 (propuesta) | Identity, Event y Sales |
 | Python/FastAPI, tres esquemas, JWT, ventas y pago simulado | Definidos en planificación; ratificación pendiente | Equipo | 18/11/2026 (propuesta) | ADR-005, ADR-006, ADR-012 a ADR-014 |
-| Contratos OpenAPI y Contract First | Definidos como enfoque; contratos en borrador | Equipo | — | Revisar endpoints, errores y seguridad |
-| Evento asíncrono y RabbitMQ | Evento `event.published.v1` propuesto | Equipo | — | Confirmar contrato, productor, consumidor y fallos |
+| Contratos OpenAPI y Contract First | Artefactos propuestos en repo; aprobación grupal pendiente | Equipo | 22/11/2026 (registro) | `docs/contracts-etapa-1.md`, `docs/api/*`, `docs/events/*` |
+| OpenSpec `etapa-1-core-ticketera` | Artefactos presentes; validación CLI reportada OK | Equipo | 22/11/2026 (registro) | No implica aprobación grupal ni implementación completa |
+| Desarrollo asistido por IA | Aplicado con alcance acotado a Event Service | Equipo | 22/11/2026 (registro) | Revisión humana obligatoria antes de integración |
+| Event Service Etapas 1–3 | Implementación parcial en `feature/event-service` | Equipo | 22/11/2026 (registro) | Commit local `97515c6`; pendiente PR/revisión |
+| Caso A dependencia httpx/httpx2 | Corregido por revisión humana | Equipo | 22/11/2026 (registro) | `httpx>=0.28,<1.0`; pruebas post-cambio reportadas OK |
+| Caso B migración en DB local | Lección aprendida registrada | Equipo | 22/11/2026 (registro) | Sin autorización explícita previa; no usar DB compartida sin aprobación |
+| Evento asíncrono y RabbitMQ | Evento `event.published.v1` propuesto; implementación pendiente | Equipo | — | Confirmar contrato, productor, consumidor y fallos |
 | Saga y compensaciones | Pendiente de evaluación | Equipo | — | Solo si aparece una transacción distribuida que lo justifique |
 | Política de ramas, PR y merge | PR y CI propuestos; aplicación grupal por acordar | Equipo | — | `test` se usa como rama temporal de integración; no asumir protección de `main` |
-| Dev Container compartido | Probado por integrante 1; falta validación grupal | Integrante 1 + equipo | 17/11/2026 | Verificar instalación desde cero y permisos |
 | TTL de reservas, estados de compra y roles privilegiados | Pendiente de detalle | Equipo | — | Resolver en `specs/` y `design.md` |
-| Pruebas, métricas y logging | Herramientas propuestas; automatización pendiente | Equipo | — | pytest, Ruff, GitHub Actions y logs JSON |
+| Pruebas, métricas y logging | Parcial en Event Service; CI pendiente | Equipo | 22/11/2026 (registro) | pytest/Ruff/pip check reportados; falta CI compartida |
 | Protección de ramas y responsables de aprobación | Pendiente de configuración | Equipo | — | No hay verificación de reglas obligatorias en GitHub |
 
 ## Trazabilidad respecto de la versión del 17/11/2026
@@ -292,11 +399,12 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
+- Las ADR-016 a ADR-018 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA y la implementación parcial de Event Service; no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento
 
-- Guardar este archivo como **`DECISIONES.md`** en la raíz del repositorio, junto a `README.md` y `compose.yaml`.
+- Guardar este archivo como **`DECISIONES-consolidado.md`** (o el nombre acordado por el equipo) en la raíz del repositorio, junto a `README.md` y `compose.yaml`.
 - Ante una decisión nueva, agregar una **ADR numerada** con contexto, alternativas, decisión, motivos, consecuencias y estado.
 - Si una decisión cambia, **no borrar la justificación original**: conservar el antecedente en la ADR o en el historial Git, registrar el motivo y, si corresponde, crear una nueva ADR que indique cuál reemplaza.
 - Revisar el registro cuando un cambio modifique arquitectura, contratos, infraestructura o reglas de integración.
