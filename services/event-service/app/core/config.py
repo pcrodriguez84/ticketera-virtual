@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +27,25 @@ class Settings(BaseSettings):
     sales_base_url: str = "http://sales-service:8000"
     sales_readiness_timeout_seconds: float = 3.0
     service_token: str = ""
+
+    rabbitmq_url: str = "amqp://guest:guest@rabbitmq:5672/%2F"
+    rabbitmq_exchange: str = "ticketera.events"
+    rabbitmq_exchange_type: str = "topic"
+    rabbitmq_routing_key: str = "event.published.v1"
+    rabbitmq_publish_timeout_seconds: float = 5.0
+    # pika BlockingConnection has no independent publisher-confirm timeout; this
+    # value is retained for configuration compatibility and operator visibility.
+    rabbitmq_confirm_timeout_seconds: float = 5.0
+    rabbitmq_mandatory: bool = True
+
+    outbox_batch_size: int = Field(default=20, ge=1, le=500)
+    outbox_poll_interval_seconds: float = Field(default=2.0, gt=0)
+    outbox_lock_timeout_seconds: float = Field(default=60.0, gt=0)
+    outbox_max_attempts: int = Field(default=10, ge=1)
+    outbox_backoff_base_seconds: float = Field(default=5.0, gt=0)
+    outbox_backoff_max_seconds: float = Field(default=300.0, gt=0)
+    outbox_backoff_jitter_seconds: float = Field(default=1.0, ge=0)
+    outbox_worker_id: str = ""
 
 
 @lru_cache
