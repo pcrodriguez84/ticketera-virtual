@@ -1,0 +1,195 @@
+name: ticketera-es7
+
+x-event-service-env: &event-service-env
+  EVENT_SERVICE_ENVIRONMENT: ${EVENT_SERVICE_ENVIRONMENT:-test}
+  EVENT_SERVICE_LOG_LEVEL: ${EVENT_SERVICE_LOG_LEVEL:-INFO}
+  EVENT_SERVICE_DATABASE_URL: ${EVENT_SERVICE_DATABASE_URL:-postgresql+psycopg://event_integration:event_integration_dev@postgres-integration:5432/event_service_integration}
+  EVENT_SERVICE_DB_SCHEMA: ${EVENT_SERVICE_DB_SCHEMA:-events}
+  EVENT_SERVICE_JWT_ISSUER: ${EVENT_SERVICE_JWT_ISSUER:-ticketera-integration}
+  EVENT_SERVICE_JWT_USER_AUDIENCE: ${EVENT_SERVICE_JWT_USER_AUDIENCE:-ticketera-api}
+  EVENT_SERVICE_JWT_INTERNAL_AUDIENCE: ${EVENT_SERVICE_JWT_INTERNAL_AUDIENCE:-ticketera-internal}
+  EVENT_SERVICE_JWT_JWKS_URL: ${EVENT_SERVICE_JWT_JWKS_URL:-http://jwks-mock:8080/.well-known/jwks.json}
+  EVENT_SERVICE_JWT_JWKS_TIMEOUT_SECONDS: ${EVENT_SERVICE_JWT_JWKS_TIMEOUT_SECONDS:-3}
+  EVENT_SERVICE_JWT_JWKS_CACHE_TTL_SECONDS: ${EVENT_SERVICE_JWT_JWKS_CACHE_TTL_SECONDS:-30}
+  EVENT_SERVICE_JWT_ALGORITHMS: ${EVENT_SERVICE_JWT_ALGORITHMS:-["RS256"]}
+  EVENT_SERVICE_SALES_BASE_URL: ${EVENT_SERVICE_SALES_BASE_URL:-http://sales-mock:8080}
+  EVENT_SERVICE_SALES_READINESS_TIMEOUT_SECONDS: ${EVENT_SERVICE_SALES_READINESS_TIMEOUT_SECONDS:-3}
+  EVENT_SERVICE_SERVICE_TOKEN: ${EVENT_SERVICE_SERVICE_TOKEN:-integration-service-token}
+  EVENT_SERVICE_RABBITMQ_URL: ${EVENT_SERVICE_RABBITMQ_URL:-amqp://ticketera:cambiar_password_rabbitmq@rabbitmq:5672/%2F}
+  EVENT_SERVICE_RABBITMQ_EXCHANGE: ${EVENT_SERVICE_RABBITMQ_EXCHANGE:-es7.integration.events}
+  EVENT_SERVICE_RABBITMQ_EXCHANGE_TYPE: ${EVENT_SERVICE_RABBITMQ_EXCHANGE_TYPE:-topic}
+  EVENT_SERVICE_RABBITMQ_ROUTING_KEY: ${EVENT_SERVICE_RABBITMQ_ROUTING_KEY:-event.published.v1}
+  EVENT_SERVICE_RABBITMQ_MANDATORY: ${EVENT_SERVICE_RABBITMQ_MANDATORY:-true}
+  EVENT_SERVICE_RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${EVENT_SERVICE_RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-5}
+  EVENT_SERVICE_RABBITMQ_CONFIRM_TIMEOUT_SECONDS: ${EVENT_SERVICE_RABBITMQ_CONFIRM_TIMEOUT_SECONDS:-5}
+  EVENT_SERVICE_OUTBOX_BATCH_SIZE: ${EVENT_SERVICE_OUTBOX_BATCH_SIZE:-20}
+  EVENT_SERVICE_OUTBOX_POLL_INTERVAL_SECONDS: ${EVENT_SERVICE_OUTBOX_POLL_INTERVAL_SECONDS:-1}
+  EVENT_SERVICE_OUTBOX_LOCK_TIMEOUT_SECONDS: ${EVENT_SERVICE_OUTBOX_LOCK_TIMEOUT_SECONDS:-30}
+  EVENT_SERVICE_OUTBOX_MAX_ATTEMPTS: ${EVENT_SERVICE_OUTBOX_MAX_ATTEMPTS:-5}
+  EVENT_SERVICE_OUTBOX_BACKOFF_BASE_SECONDS: ${EVENT_SERVICE_OUTBOX_BACKOFF_BASE_SECONDS:-1}
+  EVENT_SERVICE_OUTBOX_BACKOFF_MAX_SECONDS: ${EVENT_SERVICE_OUTBOX_BACKOFF_MAX_SECONDS:-10}
+  EVENT_SERVICE_OUTBOX_BACKOFF_JITTER_SECONDS: ${EVENT_SERVICE_OUTBOX_BACKOFF_JITTER_SECONDS:-0}
+
+services:
+  postgres-integration:
+    image: postgres:17
+    container_name: ticketera-es7-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${INTEGRATION_POSTGRES_USER:-event_integration}
+      POSTGRES_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD:-event_integration_dev}
+      POSTGRES_DB: ${INTEGRATION_POSTGRES_DB:-event_service_integration}
+    ports:
+      - "${INTEGRATION_POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - es7_postgres_data:/var/lib/postgresql/data
+    networks:
+      - es7_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${INTEGRATION_POSTGRES_USER:-event_integration} -d ${INTEGRATION_POSTGRES_DB:-event_service_integration}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  jwks-mock:
+    build:
+      context: .
+      dockerfile: integration/jwks-mock/Dockerfile
+    container_name: ticketera-es7-jwks-mock
+    restart: unless-stopped
+    environment:
+      JWKS_MOCK_ISSUER: ${EVENT_SERVICE_JWT_ISSUER:-ticketera-integration}
+      JWKS_MOCK_USER_AUDIENCE: ${EVENT_SERVICE_JWT_USER_AUDIENCE:-ticketera-api}
+      JWKS_MOCK_INTERNAL_AUDIENCE: ${EVENT_SERVICE_JWT_INTERNAL_AUDIENCE:-ticketera-internal}
+      JWKS_MOCK_SERVICE_TOKEN: ${EVENT_SERVICE_SERVICE_TOKEN:-integration-service-token}
+      JWKS_MOCK_PORT: 8080
+    ports:
+      - "${INTEGRATION_JWKS_PORT:-58081}:8080"
+    networks:
+      - es7_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2).read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  sales-mock:
+    build:
+      context: .
+      dockerfile: integration/sales-mock/Dockerfile
+    container_name: ticketera-es7-sales-mock
+    restart: unless-stopped
+    environment:
+      SALES_MOCK_PORT: 8080
+      SALES_MOCK_EXPECTED_AUDIENCE: ${EVENT_SERVICE_JWT_INTERNAL_AUDIENCE:-ticketera-internal}
+      SALES_MOCK_EXPECTED_ISSUER: ${EVENT_SERVICE_JWT_ISSUER:-ticketera-integration}
+      SALES_MOCK_SERVICE_TOKEN: ${EVENT_SERVICE_SERVICE_TOKEN:-integration-service-token}
+      SALES_MOCK_JWKS_URL: http://jwks-mock:8080/.well-known/jwks.json
+      SALES_MOCK_DEFAULT_READY: "true"
+    depends_on:
+      jwks-mock:
+        condition: service_healthy
+    ports:
+      - "${INTEGRATION_SALES_MOCK_PORT:-58082}:8080"
+    networks:
+      - es7_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2).read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  event-service-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ticketera-es7-migrate
+    environment:
+      <<: *event-service-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres-integration:
+        condition: service_healthy
+    networks:
+      - es7_internal
+    restart: "no"
+
+  event-service-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ticketera-es7-api
+    restart: unless-stopped
+    environment:
+      <<: *event-service-env
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      postgres-integration:
+        condition: service_healthy
+      jwks-mock:
+        condition: service_healthy
+      sales-mock:
+        condition: service_healthy
+      event-service-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${INTEGRATION_API_PORT:-58080}:8000"
+    networks:
+      - es7_internal
+      - ticketera_shared
+
+  event-service-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ticketera-es7-worker
+    restart: unless-stopped
+    environment:
+      <<: *event-service-env
+      EVENT_SERVICE_OUTBOX_WORKER_ID: ${EVENT_SERVICE_OUTBOX_WORKER_ID:-es7-worker-1}
+    command: ["python", "-m", "app.workers.outbox_worker"]
+    depends_on:
+      postgres-integration:
+        condition: service_healthy
+      event-service-migrate:
+        condition: service_completed_successfully
+    networks:
+      - es7_internal
+      - ticketera_shared
+
+  smoke-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ticketera-es7-smoke
+    profiles: ["smoke"]
+    environment:
+      ES7_API_BASE: ${ES7_API_BASE:-http://event-service-api:8000}
+      ES7_JWKS_BASE: ${ES7_JWKS_BASE:-http://jwks-mock:8080}
+      ES7_SALES_MOCK_BASE: ${ES7_SALES_MOCK_BASE:-http://sales-mock:8080}
+      ES7_DATABASE_URL: ${ES7_DATABASE_URL:-postgresql+psycopg://event_integration:event_integration_dev@postgres-integration:5432/event_service_integration}
+      ES7_RABBITMQ_URL: ${ES7_RABBITMQ_URL:-amqp://ticketera:cambiar_password_rabbitmq@rabbitmq:5672/%2F}
+      ES7_EXCHANGE: ${ES7_EXCHANGE:-es7.integration.events}
+      ES7_ROUTING_KEY: ${ES7_ROUTING_KEY:-event.published.v1}
+      ES7_QUEUE_PREFIX: ${ES7_QUEUE_PREFIX:-es7.integration.smoke}
+    command: ["python", "scripts/smoke_integration.py", "smoke"]
+    depends_on:
+      event-service-api:
+        condition: service_started
+      event-service-worker:
+        condition: service_started
+    networks:
+      - es7_internal
+      - ticketera_shared
+    restart: "no"
+
+volumes:
+  es7_postgres_data:
+    name: ticketera_es7_postgres_data
+
+networks:
+  es7_internal:
+    name: ticketera_es7_internal
+  ticketera_shared:
+    external: true
+    name: ticketera_default
