@@ -1,0 +1,385 @@
+openapi: 3.1.0
+info:
+  title: Ticketera — Event Service
+  version: 0.1.0-propuesta
+  description: 'PROPUESTA para revisión grupal. Propiedad de datos: events. Los endpoints públicos y privados se
+    sirven sin gateway obligatorio. Solo Event modifica estado de publicación; Sales controla inventario. Fechas
+    ISO-8601 con offset, almacenadas en UTC.'
+servers:
+- url: http://localhost
+  description: URL lógica del servicio; configurar puerto por despliegue
+tags:
+- name: Events
+- name: Internal
+paths:
+  /v1/events:
+    post:
+      tags:
+      - Events
+      summary: Crear evento en DRAFT
+      description: ADMIN o EVENT_OWNER. ownerId se obtiene de JWT, no del cuerpo. startsAt debe ser anterior a endsAt.
+      operationId: createEvent
+      security: &id004
+      - bearerAuth: []
+      parameters:
+      - &id001
+        name: X-Correlation-ID
+        in: header
+        required: false
+        description: Identificador opcional de correlación; si falta, el servicio lo genera
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventCreate'
+      responses:
+        '201':
+          description: Evento creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401': &id002
+          description: Falta autenticación o token inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403': &id003
+          description: Permiso insuficiente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': &id007
+          description: Error de validación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags:
+      - Events
+      summary: Catálogo público de eventos publicados
+      description: Por defecto solo PUBLISHED. El filtro mine=true requiere JWT y devuelve eventos del organizador,
+        incluso DRAFT.
+      operationId: listEvents
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Página (desde 1)
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Máximo 100
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: mine
+        in: query
+        required: false
+        description: Solo eventos del usuario autenticado (requiere JWT)
+        schema:
+          type: boolean
+          default: false
+      - *id001
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventList'
+        '401': *id002
+  /v1/events/{id}:
+    get:
+      tags:
+      - Events
+      summary: Consultar evento
+      description: PUBLISHED es público; DRAFT solo owner o ADMIN.
+      operationId: getEvent
+      parameters:
+      - &id005
+        name: id
+        in: path
+        required: true
+        description: UUID del evento
+        schema: &id010
+          type: string
+          format: uuid
+      - *id001
+      responses:
+        '200':
+          description: Evento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401': *id002
+        '403': *id003
+        '404': &id006
+          description: Recurso inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      tags:
+      - Events
+      summary: Editar evento DRAFT
+      description: Solo owner o ADMIN. Rechazar edición de PUBLISHED con 409. Regla de versionado optimista queda
+        para design.md.
+      operationId: updateEvent
+      security: *id004
+      parameters:
+      - *id005
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventPatch'
+      responses:
+        '200':
+          description: Evento actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401': *id002
+        '403': *id003
+        '404': *id006
+        '409': &id008
+          description: Conflicto de estado o regla de negocio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': *id007
+  /v1/events/{id}/publish:
+    post:
+      tags:
+      - Events
+      summary: Publicar evento
+      description: 'Solo owner o ADMIN. Consultar GET /internal/v1/events/{id}/inventory-readiness de Sales con
+        timeout y token interno; si ready=false responder 409; si Sales no responde, 503. Persistir PUBLISHED y
+        publicar event.published.v1 de forma confiable (evaluar outbox). Reintento de publicación ya PUBLISHED:
+        devolver 200 sin duplicar efecto de negocio.'
+      operationId: publishEvent
+      security: *id004
+      parameters:
+      - *id005
+      - *id001
+      responses:
+        '200':
+          description: Evento publicado o ya publicado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401': *id002
+        '403': *id003
+        '404': *id006
+        '409': *id008
+        '503':
+          description: Sales no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/events/{id}:
+    get:
+      tags:
+      - Internal
+      summary: Datos mínimos de evento para Sales
+      description: Requiere JWT de servicio con audiencia ticketera-internal; no aceptar tokens de usuario como
+        credenciales internas.
+      operationId: getInternalEvent
+      security: *id004
+      parameters:
+      - *id005
+      - *id001
+      responses:
+        '200':
+          description: Estado actual del evento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalEvent'
+        '401': *id002
+        '403': *id003
+        '404': *id006
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT RS256; verificar iss, aud, exp, sub, kid y roles. Para rutas internas usar token de servicio
+        con audiencia interna.
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - correlationId
+      properties:
+        code:
+          type: string
+          description: Código estable para manejo por cliente
+        message:
+          type: string
+        correlationId:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    EventCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - title
+      - startsAt
+      - endsAt
+      - venue
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 180
+        description:
+          type: string
+          maxLength: 5000
+        startsAt: &id009
+          type: string
+          format: date-time
+        endsAt: *id009
+        venue:
+          $ref: '#/components/schemas/Venue'
+    EventPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 180
+        description:
+          type: string
+          maxLength: 5000
+        startsAt: *id009
+        endsAt: *id009
+        venue:
+          $ref: '#/components/schemas/Venue'
+    Venue:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - city
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        city:
+          type: string
+          minLength: 1
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 300
+    Event:
+      type: object
+      required:
+      - id
+      - ownerId
+      - title
+      - startsAt
+      - endsAt
+      - venue
+      - status
+      - version
+      - createdAt
+      - updatedAt
+      properties:
+        id: *id010
+        ownerId: *id010
+        title:
+          type: string
+        description:
+          type: string
+        startsAt: *id009
+        endsAt: *id009
+        venue:
+          $ref: '#/components/schemas/Venue'
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - PUBLISHED
+        version:
+          type: integer
+          minimum: 1
+        createdAt: *id009
+        updatedAt: *id009
+        publishedAt:
+          anyOf:
+          - *id009
+          - type: 'null'
+    EventList:
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+    InternalEvent:
+      type: object
+      required:
+      - id
+      - ownerId
+      - status
+      - version
+      - startsAt
+      properties:
+        id: *id010
+        ownerId: *id010
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - PUBLISHED
+        version:
+          type: integer
+          minimum: 1
+        startsAt: *id009
+        endsAt: *id009
