@@ -1,9 +1,10 @@
 # Migraciones Identity — B3-A y coordinación offline B3-B1a
 
 Estado: B3-A cerrado en `a2c88dfda96d74eed76567cd8bfabb685392130d`.
-B3-B1a implementa exclusivamente coordinación y verificaciones probadas offline.
-No autoriza conexiones reales: B3-B1b (provisionador/runner) y B3-B2 (ejecución
-Docker/PostgreSQL) requieren revisión y autorización separadas.
+B3-B1a cerrado en `65c397469c05467358fae250d96f380d33de5e74`, exclusivamente
+offline. B3-B1b.1 incorpora contratos, preconexión y evidencia con pruebas offline.
+No autoriza conexiones reales. Los restantes incrementos de B3-B1b y B3-B2
+(ejecución Docker/PostgreSQL) requieren revisión y autorización separadas.
 
 El CLI online ordinario continúa bloqueado, incluso con URL o
 `config.attributes["connection"]`. Solo el coordinador puede entregar un contexto
@@ -273,3 +274,139 @@ igualdad Unicode, permisos, idempotencia operacional, aislamiento real y rollbac
 Autogeneración contra catálogo real también queda pendiente. El mínimo de un rol,
 repositorio y commit conjunto son B4; concurrencia y clasificación de errores de
 integridad, B5. Hash y endpoints de negocio corresponden a etapas posteriores.
+
+## B3-B1b.1 — contratos, preconexión y evidencia offline
+
+Soporte en `integration/`, fuera del paquete productivo `app`. No incluye runner,
+Dockerfile, provisionador, aprobaciones PowerShell ni fixture real. No modifica
+el coordinador B3-B1a ni habilita el CLI Alembic ordinario.
+
+### Contratos cerrados
+
+`contracts.py` usa modelos Pydantic estrictos, congelados, con extras prohibidos,
+revalidación y errores sin representación de inputs. Los puntos de entrada de
+wire/API reemplazan errores originales por errores genéricos sin encadenamiento.
+No exportar `.errors()` de Pydantic ni serializar directamente datos sin validar.
+
+| Contrato | Finalidad y límites |
+| --- | --- |
+| `RunManifest` | Versión de esquema, run/correlación públicos distintos, hashes de código/daemon, recursos, destino y operaciones enum; UTC, vigente, vida máxima 15 minutos |
+| `ExpectedDestination` | IPv4 privada RFC1918 canónica, puerto entero 5432, base/usuario/propietario con nombres derivados exactamente del run ID |
+| `ResourceSet` | IDs completos distintos de PostgreSQL/runner/red e identidades inmutables de imágenes SHA256 |
+| `ResourceObservation` | Hechos esperados del inspector: daemon/código/recursos/correlación, IPv4/subred, bridge interno, solo PostgreSQL/runner, sin puertos publicados y solo tmpfs permitidos |
+| `MigratorSecrets` | Run ID y dos SecretStr explícitos, distintos, 32–128 caracteres ASCII imprimibles; contraseña y nonce excluidos de repr y dumps |
+| `CaseResult`, enums y `RuntimeVersions` | Nombres de caso/check, estados/códigos cerrados, duración 0–600000 ms y versiones acotadas; Python 3.12 |
+| `RunEvidence` | Solo correlación/IDs/hashes, versiones y hasta cinco resultados únicos; no campos libres para mensajes, SQL, trazas, dumps o filas |
+
+Run ID/correlación tienen 32 caracteres hex y los IDs/hashes 64. El manifiesto JSON
+admite hasta 8192 bytes, sin claves duplicadas, NaN/Infinity, tipos implícitos o
+campos desconocidos. La subred bridge admitida tiene prefijo /16 a /29 y el host
+no puede ser dirección de red/broadcast. Estas restricciones preparan el fixture
+futuro; no prueban que exista un recurso Docker ni que el host sea descartable.
+
+### Frontera de confianza: acreditación sin adaptador operativo
+
+`accredit_run(manifest)` exige inspección mediante el punto privado
+`_inspect_created_resources`. Ese punto **siempre falla** con
+`provenance_unavailable` en esta entrega. No llama a Docker ni lee una aprobación.
+Un manifiesto válido, ResourceObservation construido por el llamador, diccionario,
+flag, token fijo o constructor de la capacidad no habilitan una conexión.
+
+Solo después de una futura inspección confiable coincidente se registraría una
+capacidad privada en memoria, ligada al manifiesto validado y de un solo uso.
+`execute_migration` consume la capacidad por identidad del objeto, revalida el
+manifiesto, limita la operación y exige otra inspección fresca (máximo 30 segundos)
+antes del Engine. No acepta callbacks, URLs, conexiones o kwargs del llamador.
+Los tests positivos sustituyen únicamente el inspector y transporte internos por
+dobles; no son pruebas de acreditación Docker.
+
+El adaptador pendiente debe acreditar independientemente daemon, inventario de
+creación, imagen/código, red, mounts, ausencia de puertos y aprobación operacional.
+El canal PowerShell host → runner debe autenticar el origen de esa evidencia;
+recibir JSON por stdin no basta. Una capacidad local no se transfiere por JSON.
+El runner no tendrá acceso al daemon ni socket montado. Esta integración entre
+procesos queda por diseñar/implementar/revisar en los incrementos siguientes;
+hasta entonces no hay ruta operativa para obtener la capacidad.
+
+La privacidad de símbolos Python previene usos accidentales, no la ejecución de
+código malicioso dentro del mismo proceso. Los contratos de resultados tampoco
+constituyen una firma o prueba de que las verificaciones declaradas ocurrieron.
+
+### Fábrica cerrada y entrega al coordinador
+
+`execute_migration(capability, secrets, operation)` es la única entrada de
+migración. No devuelve una conexión: entrega internamente la conexión nueva al
+`run_migration` aprobado de B3-B1a y devuelve un CaseResult solo tras cleanup
+satisfactorio. No existe entrada administrativa; sus credenciales/modos no forman
+parte del contrato y el usuario migrador se deriva del run ID.
+
+Orden preparado, probado únicamente con dobles:
+
+1. Consumir capacidad registrada; revisar vigencia, operación e inspección fresca.
+2. Ejecutar `reject_libpq_environment()` antes de cualquier Engine/conexión.
+3. Exigir proceso Linux con HOME exactamente `/run/identity-home`, directorio
+   vacío, propio del UID, sin permisos de grupo/otros ni symlinks en su ruta.
+   Rechazar USERPROFILE/APPDATA/LOCALAPPDATA/XDG_CONFIG_HOME y overrides de
+   OpenSSL/Kerberos contemplados; no cambiar `os.environ` ni crear/borrar HOME.
+4. Rechazar logging efectivo INFO/DEBUG de los loggers engine/pool/Psycopg usados.
+5. Validar secretos del mismo run y que no aparezcan como datos públicos del
+   manifiesto. Construir URL mediante `URL.create`, sin aceptar una URL externa.
+6. Validar settings/target y resolver localmente `create_connect_args` del dialecto:
+   exactamente host, port entero, dbname, user y password esperados, sin args
+   posicionales u overrides. No se crea un Engine para esta comprobación.
+7. Crear Engine propio con NullPool, echo=False, echo_pool=False,
+   hide_parameters=True y nombres de logging fijos. Sin creator/pool/kwargs libres.
+8. Las únicas opciones de transporte son constantes: connect_timeout=5,
+   sslmode=disable, gssencmode=disable y channel_binding=disable. Evitan heredar
+   negociación/configuración de transporte. Se restringen al futuro PostgreSQL
+   descartable en red privada exclusiva; no son configuración de producción.
+9. Tras conectar, comprobar propiedades Psycopg host/hostaddr/port/dbname/user
+   contra el target, sin emitir SQL para esa comprobación. El coordinador mantiene
+   todas sus verificaciones de transacción, versión, esquema, privilegios y nonce.
+10. Intentar siempre close y dispose, aun si falla una de las dos limpiezas. Un
+    error de cleanup impide devolver éxito. Errores ordinarios se publican solo
+    mediante ErrorCode cerrado, sin cadena, DSN, parámetros u orig. Una interrupción
+    conserva su semántica y ejecuta finally; un kill del proceso no puede garantizarlo.
+
+El futuro runner debe iniciar el proceso con HOME/configuración aislados en tmpfs,
+sin servicios/passfiles/certificados heredados, logging estable y sin hooks/APM o
+trazas de variables locales. Debe configurar HBA/autenticación y logs de servidor
+según el protocolo anterior. La fábrica no certifica aislamiento de proceso,
+autenticación efectiva, logging del servidor ni un contacto previo a recibir el
+control. Inicialización SQL del dialecto al abrir una conexión y semántica de
+Psycopg/NullPool/cierre deberán verificarse en B3-B2.
+
+### Evidencia determinista y sin I/O
+
+`serialize_evidence`/`parse_evidence` solo producen/consumen bytes, sin escribir
+archivos. JSON ASCII/UTF-8 determinista, claves ordenadas, separadores compactos,
+sin números no finitos, máximo 16384 bytes. Se valida toda la estructura antes de
+serializar, incluso modelos alterados con model_copy/model_construct; no se permite
+que warnings del serializador impriman inputs sensibles.
+
+Ambas entradas exigen el contrato de secretos del run para comprobar ausencia de
+contraseña/nonce conocidos, incluidos escapes JSON y formas URL-encoded comunes.
+Se examina también la representación canónica para impedir ocultar un nonce hex
+en un campo hash mediante escapes Unicode. Los secretos no se incluyen en el
+payload. Esta defensa complementa el esquema cerrado; no se presenta como detector
+universal de secretos desconocidos o canales de codificación maliciosos.
+
+El futuro runner recopilará versiones reales y resultados; el provisionador solo
+recuperará archivos de una lista cerrada, validando tamaño/esquema y sanitizando
+sus propios logs y errores. No serializar excepciones, logs, filas o diccionarios
+arbitrarios bajo un campo permitido. Las trazas con captura de locals quedan
+prohibidas: los objetos de excepción sanitizados no protegen ese tipo de captura.
+
+### Validación de este incremento
+
+Las pruebas nuevas están exclusivamente en
+`tests/infrastructure/test_integration_connections.py`: contratos, evidencia,
+acreditación falsa/vencida, PG*, HOME, transporte, logging, identidad del driver,
+coordinador simulado y cleanup ante fallos/interrupciones. Impiden construcción
+de Engine/conexiones reales y accesos comunes de red; el test de importación usa
+un intérprete hijo también bloqueado, sin credenciales ni inspección Docker.
+No se necesitó crear los dos módulos de pruebas opcionales.
+
+No se instalaron dependencias ni se modificó pyproject. La suite normal sigue
+siendo offline. Nada de este incremento ejecuta fixture SQL, Docker o PostgreSQL;
+las garantías efectivas de entorno, acreditación y base real quedan para B3-B2.

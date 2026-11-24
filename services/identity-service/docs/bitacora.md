@@ -619,3 +619,151 @@ El resultado final conserva solo el warning histórico Starlette/HTTPX.
 - Sin Docker, PostgreSQL, recursos ni fixtures/provisionador/runner implementados.
   Sin cambios de revisión histórica, modelos, filtros, OpenSpec ni servicios ajenos.
   Sin commit, push, merge o cambio de rama. Detenerse para revisión del cierre.
+
+## 2026-11-24 — B3-B1b.1: contratos, conexiones y evidencia exclusivamente offline
+
+### Punto de partida y autorización
+
+- B3-B1a cerrado formalmente y registrado en el commit local
+  `65c397469c05467358fae250d96f380d33de5e74`. Los apartados de revisión pendiente
+  anteriores son históricos y no reabren ese incremento.
+- Rama confirmada `feature/identity-service`, HEAD anterior coincidente y árbol
+  inicialmente limpio. Asistencia de OpenCode (`openai/gpt-6.1-sol`).
+- BUILD autorizado solo para B3-B1b.1: cuatro módulos de soporte, pruebas offline
+  y documentación. Sin Docker, PostgreSQL, instalación de dependencias ni Git de
+  escritura. No se autorizaron los restantes incrementos o B3-B2.
+- Se crean `integration/__init__.py`, `contracts.py`, `connections.py`,
+  `evidence.py` y `tests/infrastructure/test_integration_connections.py`.
+  Se actualizan únicamente `docs/migrations.md` y esta bitácora. No fue necesario
+  crear los dos módulos de pruebas opcionales ni otro archivo de soporte.
+
+### Contratos y frontera de acreditación
+
+- Modelos tipados Pydantic estrictos, congelados y sin campos extra. RunManifest
+  vincula run/correlación distintos, hashes/IDs completos, destino, recursos,
+  operaciones enum y ventana UTC vigente de máximo 15 minutos.
+- ExpectedDestination admite solo IPv4 privada canónica y puerto explícito 5432;
+  base, migrador y propietario de control deben derivarse exactamente del run ID.
+  No admite URLs, Docker args, connect_args ni modo/credenciales administrativas.
+- ResourceObservation describe hechos del futuro inspector: red bridge interna,
+  miembros exactos PostgreSQL/runner, única red para ambos, sin puertos publicados,
+  mounts tmpfs cerrados, imagen/daemon/código/IP y correlación coincidentes.
+- MigratorSecrets mantiene contraseña/nonce como SecretStr, fuera de repr/dumps,
+  explícitos, distintos y acotados a 32–128 caracteres ASCII imprimibles. Los
+  secretos deben pertenecer al mismo run y no aparecer como datos públicos.
+- Un objeto de datos NO acredita Docker. `_inspect_created_resources` queda
+  deliberadamente sin adaptador operativo y siempre rechaza con código
+  `provenance_unavailable`. No ejecuta Docker ni lee aprobaciones PowerShell.
+- Solo una futura inspección confiable permitirá registrar una capacidad privada
+  por identidad del objeto, de un único uso, ligada al manifiesto. Antes del Engine
+  se exigen revalidación, operación permitida y otra inspección de hasta 30 s.
+  Los tests sustituyen el inspector privado por dobles. No hay flag/token fijo,
+  constructor de datos ni callback público que habilite ese camino por accidente.
+- El canal acreditado host PowerShell → runner queda por resolver/revisar: JSON
+  por stdin no constituye prueba de origen ni transfiere una capacidad local.
+  El runner seguirá sin daemon/socket. La privacidad Python no protege contra
+  código malicioso dentro del mismo proceso.
+
+### Preconexión y ciclo de vida preparados
+
+- API cerrada `execute_migration(capability, secrets, operation)`: no acepta URL,
+  Connection, creator, pool ni kwargs externos. No devuelve una conexión.
+- Antes de Engine/conectar ejecuta reject_libpq_environment, exige proceso Linux
+  y HOME `/run/identity-home` vacío, propio, privado, sin symlinks ni overrides
+  HOME/configuración SSL/Kerberos contemplados. No altera el entorno global ni
+  crea el HOME; esa preparación corresponde al futuro proceso runner aislado.
+- Rechaza logging efectivo INFO/DEBUG de los loggers engine/pool/Psycopg usados.
+  Deriva URL/target de contratos, valida settings y compara parámetros resueltos
+  localmente por el dialecto (host, port entero, dbname, user, password) antes
+  de construir Engine. Sin parámetros posicionales ni sustituciones libres.
+- Engine propio por operación con NullPool, echo=False, echo_pool=False,
+  hide_parameters=True y opciones de transporte constantes: timeout 5 s,
+  sslmode/gssencmode/channel_binding desactivados. Esta política se limita al
+  fixture privado descartable, no es configuración de producción.
+- Tras conectar comprueba propiedades Psycopg host/hostaddr/port/dbname/user,
+  sin SQL adicional para esa comprobación. Luego invoca obligatoriamente el
+  coordinador B3-B1a intacto, que conserva todas sus verificaciones y transacción.
+- Finally intenta close y dispose aunque falle una limpieza; no devuelve éxito
+  si cleanup falla. Errores ordinarios se convierten en códigos cerrados fuera del
+  except, sin cadena, orig, DSN ni parámetros. Se probó también cleanup al recibir
+  KeyboardInterrupt; no se promete cleanup frente a kill/caída del proceso.
+
+### Evidencia cerrada
+
+- RunEvidence permite únicamente IDs/correlación/hashes, versiones y hasta cinco
+  resultados únicos con nombres/estados/códigos/checks enum y duración acotada.
+  No admite mensajes libres, SQL, entorno, trazas, dumps ni filas de negocio.
+- Serialización/parseo de bytes JSON deterministas, sin I/O de archivos, máximo
+  16 KiB; manifiesto máximo 8 KiB. Sin claves duplicadas, NaN/Infinity o extras.
+- Revalidación previa de modelos alterados con model_copy/model_construct y
+  serialización con warnings convertidos en error: ningún warning debe revelar
+  inputs. Parse/serialización reemplazan errores originales por ContractError
+  genérico sin cadena.
+- Se exige el contrato de secretos del run para detectar contraseña/nonce conocidos
+  en salida, incluidas variantes URL/JSON y representación canónica. Se probó un
+  nonce hex oculto en un hash y mediante escapes Unicode. No se presenta como
+  detector universal de secretos desconocidos/codificaciones maliciosas.
+- El futuro runner/provisionador deberá recuperar solo archivos permitidos,
+  sanitizar sus errores y no activar captura de locals/APM/trazas sensibles.
+
+### Resultados reales
+
+Directorio: `services/identity-service/`, venv existente, sin nuevas dependencias.
+
+| Comando | Resultado |
+| --- | --- |
+| `.venv/bin/python -m pytest` | **488 passed, 1 warning**, 79.06 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **37 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Inspección final y comprobación del conjunto exacto de rutas Git: cinco archivos
+nuevos y solo los dos documentos modificados autorizados; índice vacío, misma
+rama y HEAD `65c397469c05467358fae250d96f380d33de5e74`. Componentes protegidos intactos.
+
+Se conservan las 341 pruebas previas y se añaden 147. Casos nuevos: contratos
+incompletos/vencidos/inconsistentes, campos extra, falsos contextos, IP/red/mounts,
+PG*, HOME, parámetros y logging, identidad efectiva del driver, llamada simulada
+al coordinador, cierre/disposición y errores privados, límites/serialización y
+ausencia de secretos. Los tests bloquean Engine/conexiones reales y red; los
+caminos positivos usan dobles. Importación comprobada en intérprete hijo bloqueado.
+
+La primera ejecución focalizada pasó 139 casos pero mostró un warning Pydantic
+con input sintético al serializar un modelo manipulado. Se corrigió revalidando
+antes de serializar y se añadió regresión sin warnings y contra escapes Unicode.
+La siguiente ejecución focalizada pasó 145 casos; se añadieron dos pruebas de
+separación de correlación/nonce y códigos cerrados antes de la suite final.
+Ruff detectó import/formato/líneas largas, corregidos antes de los checks finales.
+Solo persiste el warning histórico Starlette/HTTPX en la suite completa.
+
+### Pendientes y detención
+
+- Ninguna acreditación Docker real se implementó o simuló como garantía efectiva.
+  El adaptador confiable y autenticación del canal entre procesos son condición
+  obligatoria antes de permitir conexiones en B3-B2.
+- HOME/tmpfs, aislamiento de red/IP/imagen/daemon, logging/hooks, HBA, parámetros
+  efectivos, inicialización del dialecto y cleanup del driver requieren entorno
+  real. Permisos, catálogo, rollback, collation, versionado y ausencia de escrituras
+  en CURRENT/CHECK continúan pendientes de PostgreSQL 17.
+- La fábrica y evidencia no certifican hechos solo porque un contrato los declare.
+  No se crean provisión PowerShell, Dockerfile, runner, fixture o lockfile.
+- Sin modificaciones al coordinador/config/env de B3-B1a, revisión histórica,
+  modelos, filtros, pyproject, OpenSpec, Compose, devcontainer ni otros servicios.
+- Sin commit, push, merge ni cambio de rama. B3-B1b.1 queda para revisión; no se
+  avanzó a B3-B1b.2/.3/.4, B3-B2 ni B4.
+
+### Cierre aprobado de B3-B1b.1
+
+- El responsable aprueba formalmente B3-B1b.1 como incremento exclusivamente
+  offline: 488 pruebas, Ruff, pip check y controles Git satisfactorios.
+- Se autoriza únicamente el commit local de los siete archivos, con mensaje
+  `feat(identity): preparar contratos y conexiones seguras de integracion`.
+  Esta aprobación resuelve la revisión pendiente del registro anterior.
+- La acreditación continúa bloqueada por defecto y las conexiones reales siguen
+  sin autorización. Permanecen registrados como pendientes:
+  - Acreditación real de recursos Docker.
+  - Autenticidad del canal PowerShell hacia el runner.
+  - Verificaciones efectivas de conexión, privilegios y aislamiento.
+  - Ejecución y limpieza real en B3-B2.
+- No se autoriza avanzar a B3-B1b.2/.3/.4, B3-B2 ni B4.
