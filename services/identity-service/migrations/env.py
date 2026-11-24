@@ -1,4 +1,4 @@
-"""B3-A: render PostgreSQL SQL only; online access awaits B3-B approval."""
+"""Offline SQL or a coordinator-owned, verified online transaction."""
 
 from alembic import context
 
@@ -43,8 +43,31 @@ def run_migrations_offline():
 
 
 def run_migrations_online():
-    # Intentionally no Engine, connection, or bypass flag in B3-A.
-    raise RuntimeError("Online migrations disabled pending B3-B authorization")
+    from app.infrastructure.db.migration_online import (
+        MigrationOperation,
+        authorize_environment,
+    )
+
+    connection, operation = authorize_environment(config)
+    validate_metadata(target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        version_table="alembic_version",
+        version_table_schema=SCHEMA,
+        include_schemas=True,
+        include_name=include_name,
+        include_object=include_object,
+        process_revision_directives=process_revision_directives,
+        compare_type=True,
+        compare_server_default=False,
+        transactional_ddl=True,
+        transaction_per_migration=False,
+        # Inspection commands must not create a version table on an empty schema.
+        dont_mutate=operation in (MigrationOperation.CURRENT, MigrationOperation.CHECK),
+    )
+    with context.begin_transaction():
+        context.run_migrations()
 
 
 if context.is_offline_mode():

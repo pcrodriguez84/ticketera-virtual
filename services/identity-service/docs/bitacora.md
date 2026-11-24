@@ -422,3 +422,200 @@ fallback, ausencia de secretos en salidas, bloqueo online, salud y plantilla.
   - Verificación de restricciones y collation en PostgreSQL 17.
   - Autogeneración contra catálogo real.
   - Seguridad e identificación del destino descartable.
+
+## 2026-11-24 — Etapa B3-B1a: coordinación Alembic y verificación offline
+
+### Autorización y alcance
+
+- B3-A finalizado en el commit local
+  `a2c88dfda96d74eed76567cd8bfabb685392130d`.
+- BUILD autorizado exclusivamente para B3-B1a: coordinador, acreditación del
+  destino, entrada Alembic restringida, pruebas con dobles y documentación.
+- Rama confirmada `feature/identity-service`, árbol inicialmente limpio.
+- Asistencia de OpenCode (`openai/gpt-6.1-sol`). Sin instalación de dependencias,
+  conexiones reales, Docker, creación de recursos ni operaciones Git de escritura.
+- Se crean únicamente `app/infrastructure/db/migration_online.py` y
+  `tests/infrastructure/test_migration_online.py`. Se modifican únicamente
+  `migration_config.py`, `migrations/env.py`, `test_migrations_offline.py`,
+  `docs/migrations.md` y esta bitácora.
+
+### Decisiones implementadas
+
+- Flujo principal con `identity` precreado por una cuenta administrativa efímera,
+  propietario migrador no superusuario. La ruta online no crea el esquema; aborta
+  ante ausencia o propietario inesperado. Sin funciones `SECURITY DEFINER`.
+- `MigrationTarget` explicita endpoint/base/usuario, propietario del control,
+  `run_id` y nonce secreto sin default ni exposición en repr. Settings y URL del
+  Engine deben coincidir con ese destino. El puerto omitido equivale a 5432, pero
+  un puerto explícito inválido no se convierte en el predeterminado.
+- El coordinador recibe una conexión ya abierta, no crea Engine ni abre conexiones,
+  no lee el entorno automáticamente y no acredita procedencia Docker.
+- Rechaza conexión ocupada, anidada, cerrada/invalidada y autocommit. Inspecciona
+  el estado Psycopg sin emitir SQL de aislamiento antes del `begin()` explícito.
+- Una transacción externa propia por operación contiene consultas de identidad,
+  `SET LOCAL search_path`, Alembic y versionado. Sin commits internos: los errores
+  se propagan al gestor de la transacción para rollback.
+- Verificación sobre la misma conexión de major PostgreSQL 17, base, session_user,
+  current_user, esquema/propietario, privilegios limitados y marcador del fixture.
+  El marcador debe residir en `identity_fixture.marker` con una única fila, y
+  pertenecer a otro propietario; no se crea ese fixture en esta etapa.
+- Se exige LOGIN/CONNECT/USAGE/CREATE en Identity y se rechazan flags privilegiados,
+  membresías, propiedad de bases, CREATE/TEMP en base, control de esquemas ajenos,
+  propiedad/escritura de relaciones ajenas y control de funciones ajenas comprobado
+  por las consultas preparadas. Su eficacia real queda pendiente de PostgreSQL.
+- Capacidad de una sola entrada, en un ContextVar privado, ligada a Config nuevo
+  del servicio, conexión, transacción y operación enum. Solo upgrade head,
+  downgrade base, current y check; sin Config/revisiones/callbacks externos.
+- `env.py` vuelve a acreditar el destino antes de configurar Alembic. URL,
+  `config.attributes["connection"]`, flags o tokens aislados no autorizan el CLI.
+  La capacidad se retira siempre, incluso ante error, antes de cerrar la transacción.
+- `current` y `check` usan `dont_mutate=True` para evitar que Alembic cree una tabla
+  de versión durante inspección. Se conservan filtros y versionado independiente.
+- El comportamiento offline, la revisión histórica, modelos B2 y filtros existentes
+  permanecen intactos. Downgrade conserva esquema; su ejecución real está pendiente.
+
+### Verificaciones y resultados reales
+
+Directorio: `services/identity-service/`. Se usó el venv existente.
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest` | **283 passed, 1 warning**, 54.57 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **32 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Verificación de alcance mediante Git: exactamente los siete archivos autorizados,
+índice vacío, misma rama y HEAD de B3-A. Sin archivos adicionales no ignorados.
+
+Se conservan las 150 pruebas previas y se añaden 133 casos: 120 en el módulo nuevo
+y 13 regresiones en el módulo de migraciones offline. No se eliminaron pruebas.
+Los módulos de migración bloquean Engine/conexiones y accesos comunes de red.
+Se ejecuta el `env.py` real con I/O Alembic doble y un MigrationContext real sobre
+conexión doble para comprobar reconocimiento de la transacción externa.
+
+Cobertura: invocaciones no autorizadas, contexto incompleto/inconsistente/expirado,
+reentrada, operaciones inválidas, endpoint y driver, major/base/usuarios/esquema,
+permisos faltantes o excesivos, marcador, transacción/autocommit, misma conexión,
+orden begin antes de SQL, ausencia de commit interno, propagación de errores y
+regresión SQL offline de upgrade/downgrade.
+
+La primera ejecución focalizada dio 151 passed; Ruff señaló líneas largas y
+formato, corregidos sin cambiar alcance. Una ejecución completa dio 282 passed;
+la revisión posterior corrigió el tratamiento del puerto explícito 0 y añadió
+su prueba, dando el resultado final de 283 passed. Persiste únicamente el warning
+histórico Starlette/HTTPX. No se ejecutaron pruebas contra PostgreSQL.
+
+### Limitaciones y siguiente revisión
+
+- La capacidad Python protege contra activación accidental, no contra código
+  Python malicioso. El manifiesto y procedencia Docker deben acreditarse antes de
+  conectar mediante el futuro provisionador. La URL del Engine no prueba por sí
+  sola el endpoint físico ni que la base sea descartable.
+- Consultas de catálogo, permisos efectivos, atomicidad/rollback, restricciones,
+  collation C/Unicode, tipos, downgrade/versionado, autogeneración y aislamiento
+  real de señuelos siguen pendientes de PostgreSQL 17 autorizado.
+- El esquema precreado está fuera de la transacción migradora: un upgrade fallido
+  debe conservarlo vacío. El rollback de creación del esquema desde cero queda en
+  un escenario complementario separado, no implementado ni ejecutado aquí.
+- Sin provisionador PowerShell, Dockerfile, runner ni fixtures de integración.
+  OpenCode no tiene acceso confirmado al daemon; el futuro flujo partirá de
+  PowerShell Windows con Docker Desktop, sin socket en devcontainer, sin puertos
+  publicados y sin cambios Compose raíz.
+- Sin cambios OpenSpec, revisión histórica, modelos B2, Event/Sales, Compose raíz,
+  devcontainer ni otras funcionalidades. Sin commit, push, merge o cambio de rama.
+- B3-B1a queda pendiente de revisión humana. No se autorizaron B3-B1b, B3-B2 ni B4.
+
+### Revisión posterior y correcciones focalizadas A–D
+
+El responsable autorizó corregir los cuatro hallazgos de la auditoría antes del
+cierre definitivo, dentro de los mismos siete archivos. Las decisiones siguientes
+actualizan el tratamiento inicial del puerto y del marcador descrito arriba.
+Sin autorización de commit ni de B3-B1b.
+
+**A — Grants por columna.** `_PRIVILEGES_SQL` añade
+`has_any_column_privilege(c.oid, 'INSERT,UPDATE,REFERENCES')` para relaciones
+ajenas a Identity. Se conserva la comprobación de tabla y se agrega la señal
+`foreign_column_write` al rechazo fail-closed. Ambas consultas cubren `r/p/v/m/f`;
+secuencias conservan su comprobación separada. Las listas tienen semántica OR y
+usan privilegios efectivos del usuario actual, incluidos PUBLIC/herencia.
+
+**B — MAINTAIN.** La lista de `has_table_privilege` incorpora MAINTAIN, válido en
+PostgreSQL 17. No se amplían permisos del migrador. Las pruebas inspeccionan las
+funciones/listas/filtros declarados y verifican el rechazo de señales de privilegio
+excesivo, sin atribuir semántica PostgreSQL real a los dobles.
+
+**C — libpq.** La URL requiere puerto explícito válido, host TCP único, usuario,
+contraseña y base explícitos. Sin query parameters, sockets ni hosts múltiples.
+Se elimina la equivalencia entre puerto omitido y 5432 en la comparación del
+destino. `validate_target` rechaza cualquier variable PG*, incluso vacía o con
+otra capitalización, sin registrar nombres/valores ni alterar el entorno.
+La resolución local de Psycopg y `create_connect_args` se prueban sin Engine ni
+conexiones: puerto explícito evita fallback PGPORT, pero PGHOSTADDR puede suplir
+hostaddr si no se aplica el guard previo. El coordinador recibe una conexión ya
+abierta: la protección preconexión completa sigue siendo obligación de B3-B1b.
+
+**D — Marcador y logging.** PostgreSQL comparará el nonce mediante parámetro
+enlazado y collation explícita `pg_catalog."C"`; la consulta devuelve solamente
+booleano `marker_matches`, run_id y propietarios, nunca el nonce. Solo True exacto
+acredita la coincidencia; no se afirma tiempo constante de la igualdad SQL.
+Se exigen echo desactivado, `hide_parameters=True`, ausencia de logging efectivo
+SQLAlchemy INFO/DEBUG y ausencia de echo cacheado en la conexión, antes de SQL y
+al reacreditar el destino. Errores de execute/fetch del marcador se sustituyen por
+error genérico fuera del except, sin conservar cadena, `orig` ni parámetros del
+driver; siguen provocando rollback. Se prueban con error sintético que incluye
+el nonce y se verifica su ausencia en traceback convencional y logs capturados.
+
+### Resultados finales tras correcciones
+
+Directorio: `services/identity-service/`, venv existente, sin nuevas dependencias.
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest` | **341 passed, 1 warning**, 58.23 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **32 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Inspección final y comprobación de conjunto de rutas con Git: exactamente los
+siete archivos autorizados, índice vacío, rama `feature/identity-service` y HEAD
+`a2c88dfda96d74eed76567cd8bfabb685392130d` intactos.
+
+Incremento neto de 58 casos respecto de las 283 pruebas revisadas. Se adaptaron
+los dobles al resultado booleano y a la sanitización del error del marcador;
+se mantuvieron las regresiones de SQL offline, CLI bloqueado y transacciones.
+La ejecución focalizada inicial pasó con 218 pruebas. Una ejecución completa dio
+340 passed/1 failed: el nuevo test de puerto omitido usaba URL.set(port=None),
+que no elimina el puerto existente; se corrigió el doble con URL._replace.
+No hubo conexiones reales. Se corrigieron import/formato señalados por Ruff.
+El resultado final conserva solo el warning histórico Starlette/HTTPX.
+
+### Riesgos residuales y aceptación obligatoria de B3-B1b
+
+- Las comprobaciones SQL de ACL, MAINTAIN y marcador son compatibles esperadas
+  con PostgreSQL 17, no ejecutadas contra servidor. Deben verificarse mediante
+  grants de tabla/columna/PUBLIC/heredados y MAINTAIN reales en B3-B2.
+- B3-B1b deberá controlar el proceso cliente ANTES de conectar: entorno sin PG*,
+  HOME/configuración aislados, sin servicios/passfiles/configuración heredada,
+  parámetros de una lista cerrada derivados del recurso Docker acreditado,
+  puerto explícito y sin connect_args/creator/pools ajenos. Comparar también
+  endpoint físico y parámetros efectivos del driver; la URL no acredita eso.
+- Engine con echo/echo_pool desactivados y hide_parameters activo; sin logging
+  SQL/de filas, hooks/eventos/APM que capturen secretos, trazas con variables
+  locales ni errores crudos. Los controles actuales no certifican callbacks
+  externos, logs previos ni configuración de un servidor ya contactado.
+- PostgreSQL descartable sin registro de binds: log_statement=none,
+  log_parameter_max_length=0 y log_parameter_max_length_on_error=0, sin consultas
+  por duración/muestreo ni auditoría que revele parámetros. Revisar/sanitizar todos
+  los artefactos de conexión, rollback, provisión y servidor antes de publicarlos.
+- Los requisitos detallados se incorporaron como criterios obligatorios en
+  `docs/migrations.md`. B3-B2 deberá demostrar ausencia del nonce en resultados,
+  logs/errores y ausencia de escrituras persistentes en CURRENT/CHECK.
+- Se mantienen esquema precreado, sin SECURITY DEFINER, transacción externa y
+  downgrade que conserva identity. Atomicidad/rollback, autogeneración, collation,
+  restricciones e aislamiento efectivos siguen pendientes del entorno real.
+- Sin Docker, PostgreSQL, recursos ni fixtures/provisionador/runner implementados.
+  Sin cambios de revisión histórica, modelos, filtros, OpenSpec ni servicios ajenos.
+  Sin commit, push, merge o cambio de rama. Detenerse para revisión del cierre.

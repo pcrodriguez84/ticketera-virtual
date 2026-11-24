@@ -240,7 +240,7 @@ def test_secret_configuration_is_unused_offline(monkeypatch):
     secret = "synthetic-only-password"
     monkeypatch.setenv(
         "IDENTITY_SERVICE_MIGRATIONS_DATABASE_URL",
-        f"postgresql+psycopg://test:{secret}@discardable/identity_test",
+        f"postgresql+psycopg://test:{secret}@discardable:5432/identity_test",
     )
     settings = MigrationSettings.from_environment()
     assert settings.validated_url().drivername == "postgresql+psycopg"
@@ -249,6 +249,32 @@ def test_secret_configuration_is_unused_offline(monkeypatch):
     with pytest.raises(RuntimeError, match="Online migrations disabled") as error:
         command.upgrade(config(), "head")
     assert secret not in str(error.value)
+
+
+@pytest.mark.parametrize("operation", ["upgrade", "downgrade", "current", "check"])
+@pytest.mark.parametrize(
+    "attributes", [{}, {"connection": object()}, {"authorized": True}]
+)
+def test_online_cli_rejects_url_and_external_attributes(operation, attributes):
+    cfg = config()
+    cfg.set_main_option(
+        "sqlalchemy.url", "postgresql+psycopg://test:synthetic-only@shared/forbidden"
+    )
+    cfg.attributes.update(attributes)
+    args = {"upgrade": ("head",), "downgrade": ("base",)}.get(operation, ())
+    with pytest.raises(RuntimeError, match="Online migrations disabled"):
+        getattr(command, operation)(cfg, *args)
+
+
+def test_offline_does_not_consult_online_authorization(monkeypatch):
+    from app.infrastructure.db import migration_online
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Offline SQL consulted online authorization")
+
+    monkeypatch.setattr(migration_online, "authorize_environment", forbidden)
+    assert "CREATE TABLE identity.users" in render()
+    assert "DROP TABLE identity.users" in render(downgrade=True)
 
 
 def test_import_and_health_do_not_run_migrations(monkeypatch):
