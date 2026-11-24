@@ -209,3 +209,105 @@ tarea OpenSpec ni se afirma completar B2/B4/C/D.
 - Solo se ajustaron archivos del servicio: pyproject, paquete domain, sus tests
   y esta bitácora. No se realizaron commit, push, merge ni cambios de rama.
 - Solicitar revisión antes del cierre de B1; no avanzar automáticamente.
+
+## 2026-11-24 — Etapa B2: modelos ORM y metadatos offline
+
+### Autorización y alcance
+
+- B1 fue cerrado por el responsable y registrado en
+  `5a00df5915e7b68d25bcc60f5d796e200e10f972`. Las notas de revisión pendiente
+  de la sección anterior describen el estado durante su desarrollo.
+- Autorización explícita de BUILD B2 solo para modelos SQLAlchemy, metadatos,
+  pruebas offline y esta bitácora. Revisión de B2 pendiente.
+- Asistencia de OpenCode (`openai/gpt-6.1-sol`), rama `feature/identity-service`,
+  árbol inicialmente limpio. Referencias ID-B2.1/ID-B2.2 tomadas de OpenSpec,
+  sin modificar documentos ni casillas compartidas.
+
+### Modelo y decisiones implementadas
+
+- Base DeclarativeBase con MetaData propio, schema fijo identity y convención
+  de nombres compatible con la usada por Event. No importa configuración,
+  modelos ni código de otro servicio.
+- Se registran exclusivamente identity.users e identity.user_roles mediante
+  el paquete models; no se crea ningún objeto en una base real.
+- users: id UUID (objeto UUID en Python), email TEXT COLLATE "C", display_name
+  VARCHAR(120), password_hash TEXT y created_at DateTime(timezone=True), que
+  compila a TIMESTAMP WITH TIME ZONE. Todas las columnas son NOT NULL.
+- PK pk_users, UNIQUE uq_users_email y CHECK ck_users_display_name_length
+  (`char_length(display_name) BETWEEN 1 AND 120`). No se declara otro índice
+  redundante para email.
+- user_roles: user_id UUID, role TEXT COLLATE "C", ambos NOT NULL; PK compuesta
+  pk_user_roles; FK fk_user_roles_user_id_users a identity.users.id; CHECK
+  ck_user_roles_role_allowed con ADMIN/EVENT_OWNER/CUSTOMER, derivado de Role.
+- Sin ON DELETE CASCADE ni ON UPDATE. Relación bidireccional uno-a-muchos con
+  back_populates, lazy="raise" y cascadas solo save-update/merge, sin delete
+  ni delete-orphan. Colección lista para no ocultar asignaciones duplicadas.
+- Email normalizado/validado en asignaciones ORM ordinarias mediante la función
+  de B1. No hay una segunda implementación de strip/lower ni equivalencias nuevas.
+  Los casos Unicode conservan las mismas diferencias que el dominio.
+- No hay defaults Python/servidor, generación de UUID/fecha/hash, hashing,
+  validadores de contraseña ni credenciales reales en los fixtures.
+- El dominio User y su código permanecen intactos e independientes de SQLAlchemy.
+  password_hash solo aparece como campo opaco en infraestructura.
+
+### Dependencia e instalación aislada
+
+Única dependencia directa nueva: `sqlalchemy>=2.0,<3.0`, compatible con Python
+3.12. Instalación dirigida al venv existente, sin paquetes globales:
+
+```text
+python -m pip --python services/identity-service/.venv/bin/python install "sqlalchemy>=2.0,<3.0"
+```
+
+Versión instalada: SQLAlchemy 2.1.9; typing-extensions ya estaba instalado.
+No se instalaron Alembic ni drivers PostgreSQL.
+
+### Verificaciones y resultados reales
+
+Se agregaron 23 casos offline, además de los 99 existentes de A/B1. Verifican
+columnas, tipos, nullability, nombres/columnas de PK/UNIQUE/FK/CHECK, collation C,
+ausencia de defaults, relaciones, cascadas y normalización de email tanto en
+constructor como reasignación. Una asignación inválida no cambia el valor anterior.
+
+El DDL se compila con postgresql.dialect() y CreateTable, sin ejecutar SQL.
+Las pruebas bloquean construcción de Engine/Session y accesos comunes DNS/red
+durante su ejecución. Solo se construyen objetos ORM transitorios en memoria.
+
+Primera ejecución: 122 passed, 1 warning, 29.07 s; Ruff señaló formato, longitud
+de líneas e imports en dos archivos nuevos. Se corrigieron y se repitió toda
+la suite y los controles.
+
+Directorio de ejecución final: `services/identity-service/`.
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest` | **122 passed, 1 warning**, 26.46 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **24 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+
+Persiste únicamente el warning ya conocido de Starlette/HTTPX TestClient en A.
+No hubo pruebas fallidas. No se utilizó SQLite ni se afirmaron garantías de
+ejecución PostgreSQL a partir de las pruebas offline.
+
+### Garantías diferidas y límites
+
+- Declarar PK/FK/UNIQUE/CHECK/NOT NULL no prueba su ejecución real: B3/B4 deberán
+  verificarla en PostgreSQL 17 descartable autorizado, incluidos collation C,
+  igualdad Unicode, round-trip UUID/fechas y aislamiento del esquema.
+- El validador ORM de email no sustituye la validación de aplicación ni garantiza
+  normalización ante SQL directo, operaciones masivas o hidratación desde DB
+  que omitan eventos de asignación. La ruta de escritura controlada será de B4.
+- La relación ORM permite objetos transitorios sin roles o con filas duplicadas;
+  no equivale a una operación de creación válida. B1 protege el dominio, la PK
+  compuesta protegerá duplicados en DB y B4 validará el mínimo de un rol antes
+  de un único commit conjunto. Rollback/atomicidad no se probaron en B2.
+- NOT NULL de password_hash no demuestra algoritmo, formato ni seguridad de un
+  hash. C implementará la producción de hashes tras aprobar la política.
+- TIMESTAMPTZ conserva el instante; por sí solo no fuerza la representación de
+  lectura en UTC. B4 reconstruirá el dominio respetando B1.
+- No se crearon engines, sesiones, conexiones, migraciones, repositorios,
+  casos de uso, endpoints, hashes, JWT ni JWKS. No se avanzó a B3.
+- Solo se modificaron pyproject, infraestructura DB nueva, sus pruebas y esta
+  bitácora. Sin cambios OpenSpec, contratos, Event/Sales o Compose raíz.
+- Sin commit, push, merge ni cambios de rama. Solicitar revisión antes de cerrar B2.
