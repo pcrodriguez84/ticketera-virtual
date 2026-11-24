@@ -311,3 +311,114 @@ ejecución PostgreSQL a partir de las pruebas offline.
 - Solo se modificaron pyproject, infraestructura DB nueva, sus pruebas y esta
   bitácora. Sin cambios OpenSpec, contratos, Event/Sales o Compose raíz.
 - Sin commit, push, merge ni cambios de rama. Solicitar revisión antes de cerrar B2.
+
+## 2026-11-24 — Etapa B3-A: migraciones y validación exclusivamente offline
+
+### Autorización y alcance
+
+- B2 cerrado por el responsable en `fed190f5720967ce6959b0d436aa78766e85a660`.
+  La revisión pendiente registrada anteriormente es histórica.
+- BUILD autorizado solo para B3-A: dependencias, Alembic, revisión inicial,
+  configuración independiente, filtros, pruebas y SQL offline. B3-B no autorizado.
+- Asistencia de OpenCode (`openai/gpt-6.1-sol`). Árbol inicialmente limpio.
+- No se modificaron modelos B2, OpenSpec, contratos, servicios ajenos ni Compose
+  raíz. No se ejecutó Docker ni se abrieron conexiones PostgreSQL. No se crearon
+  herramientas automáticas de operaciones destructivas.
+
+### Decisiones implementadas
+
+- Alembic propio con `context.config`, rutas del servicio y metadatos exactamente
+  de `identity.users`/`identity.user_roles`. Versión en `identity.alembic_version`.
+- Filtros de nombres previos a reflexión, filtros de objetos y validación
+  fail-closed de operaciones autogeneradas. Para B3 solo se admite creación de
+  tablas propias y su reversión; otras operaciones requieren revisión explícita.
+- Revisión `0001_create_identity_tables` con DDL histórico congelado, sin imports
+  de aplicación/modelos/enum para definir sus operaciones. Conserva tipos,
+  restricciones y collations de B2; sin defaults, cascadas ni extensiones.
+- Bootstrap del esquema antes de la tabla de versión, dentro del único bloque
+  transaccional SQL offline. Creación users → user_roles; borrado inverso.
+- Downgrade conserva esquema y tabla de versión; Alembic elimina su fila.
+- Modo online bloqueado incondicionalmente antes de leer DSN o crear Engine,
+  incluso con URL o conexión externa configurada. Habilitarlo requiere B3-B.
+- Configuración de migraciones separada, sin defaults, `.env` automático ni
+  fallback `DATABASE_URL`/`POSTGRES_*`. DSN secreto y errores genéricos; solo
+  driver psycopg con destino explícito, sin parámetros query en esta versión.
+- `docs/migrations.md` documenta protocolo transaccional online propuesto,
+  limitaciones, comandos offline y diseño concreto de B3-B descartable.
+
+### Instalación aislada
+
+Se usó exclusivamente el venv existente del servicio:
+
+```text
+python -m pip --python .venv/bin/python install "alembic>=1.13,<2.0" "psycopg[binary]>=3.2,<4.0"
+```
+
+Instalados Alembic 1.20.1, Psycopg/psycopg-binary 3.3.9, Mako 1.4.3 y
+MarkupSafe 3.0.4. SQLAlchemy 2.1.9 ya estaba instalado. No instalación global.
+
+### Resultados reales
+
+Directorio: `services/identity-service/`.
+
+| Comando | Resultado |
+| --- | --- |
+| `.venv/bin/python -m alembic -c alembic.ini heads` | `0001_create_identity_tables (head)` |
+| `.venv/bin/python -m alembic -c alembic.ini history` | Única revisión desde base |
+| `.venv/bin/python -m alembic -c alembic.ini upgrade head --sql` | SQL PostgreSQL; BEGIN, esquema, versión, users, user_roles, INSERT versión, COMMIT |
+| `.venv/bin/python -m alembic -c alembic.ini downgrade 0001_create_identity_tables:base --sql` | BEGIN, DROP user_roles, DROP users, DELETE versión, COMMIT; sin DROP SCHEMA/version table |
+| `.venv/bin/python -m pytest tests/infrastructure/test_migrations_offline.py` | **28 passed, 1 warning**, 28.33 s |
+| `.venv/bin/python -m pytest` | **150 passed, 1 warning**, 33.74 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **30 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+La primera ejecución de las pruebas nuevas dio 27 passed/1 failed: el capturador
+de metadatos del test invocaba `op.f` sin contexto Alembic. Se corrigió el doble
+de prueba, sin modificar el DDL ni B2. Ruff inicial detectó formato/imports y
+líneas largas; se corrigieron antes de los controles finales.
+Persiste el warning histórico Starlette/HTTPX, sin fallos finales.
+
+Las 28 pruebas nuevas bloquean construcción de Engine, conexiones SQLAlchemy,
+Psycopg y accesos comunes DNS/red durante su ejecución. Verifican estructura e
+historia, SQL/orden/versionado/transacción emitida, comparación del DDL histórico
+con B2, restricciones/collations declaradas, filtros por esquema/tabla/columna,
+rechazo de operaciones destructivas/ajenas y FKs externas, configuración sin
+fallback, ausencia de secretos en salidas, bloqueo online, salud y plantilla.
+
+### Limitaciones y revisión requerida
+
+- SQL compilado no demuestra ejecución de PK/FK/UNIQUE/CHECK/NOT NULL, collation,
+  permisos, rollback, idempotencia operacional ni aislamiento real S15.
+- La autogeneración contra catálogo real está bloqueada; se probaron filtros y
+  árbol de operaciones sintéticos, no una reflexión PostgreSQL.
+- La coordinación online está diseñada en documentación, no habilitada ni
+  comprobada. Debe usar una transacción externa única sin commits intermedios.
+- Alembic 1.20.1 conserva version table en downgrade offline. Versiones antiguas
+  del rango pueden emitir DROP; las pruebas exigen conservación antes de usar
+  cualquier versión resuelta. No se afirma compatibilidad comprobada de todo
+  el rango ni de PostgreSQL 17 a partir de compilación offline.
+- B3-B requerirá aprobación separada del entorno Docker y destino concreto:
+  contenedor/red propios, tmpfs, secretos efímeros, identidad corroborada antes
+  del DDL y señuelos externos solo dentro de esa base descartable.
+- Repositorio, mínimo un rol y atomicidad de creación son B4; concurrencia y
+  clasificación de integridad/cierre integral son B5. No se avanzó a esas etapas.
+- ID-B3.1 no se declara terminada: falta S15 en PostgreSQL 17 autorizado. No se
+  marcaron casillas OpenSpec. No se realizó commit, push, merge ni cambio de rama.
+- B3-A queda pendiente de revisión humana; detenerse antes de B3-B.
+
+### Cierre aprobado de B3-A
+
+- El responsable revisó y aprobó B3-A como incremento exclusivamente offline:
+  150 pruebas, Ruff, compilación SQL y verificaciones de alcance satisfactorios.
+- Se autoriza únicamente el commit local de los once archivos de B3-A, con el
+  mensaje `feat(identity): configurar migraciones Alembic y validacion offline`.
+- Esta aprobación resuelve la revisión humana pendiente del registro anterior.
+  B3-B continúa sin autorización; el modo online permanece bloqueado.
+- Riesgos pendientes para B3-B:
+  - Atomicidad y rollback reales.
+  - Comportamiento de Alembic al realizar downgrade.
+  - Verificación de restricciones y collation en PostgreSQL 17.
+  - Autogeneración contra catálogo real.
+  - Seguridad e identificación del destino descartable.
