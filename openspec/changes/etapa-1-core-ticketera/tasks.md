@@ -120,3 +120,69 @@
 - **Contratos pendientes de aprobación:** mantener la propuesta versionada y registrar los supuestos que cambien.
 
 **Definición de terminado para Event:** cumple el contrato público e interno, persiste en `events`, controla permisos, publica con outbox y tiene pruebas automatizadas. **Definición de terminado para la Etapa I completa:** requiere además integración real con Identity y Sales, compra sin sobreventa y evidencia conjunta del equipo.
+
+---
+
+## Identity Service — bloque aditivo de planificación
+
+El contenido previo, su numeración y casillas corresponden a Event y se conservan íntegros. Este bloque usa IDs propios; no actualiza retrospectivamente el progreso de Event. Propuesta del responsable de Identity pendiente de revisión grupal. Fuentes: `specs/authentication/spec.md`, secciones ID.* de design.md y `docs/api/identity-openapi.yaml`.
+
+### ID-0 — Preparación SDD y aprobación
+
+- [ ] ID-0.1 Revisar con el equipo los diez requisitos ID-AUTH-01–10, escenarios S01–S36 y matriz de trazabilidad ID.8.
+- [ ] ID-0.2 Contrastar las cuatro operaciones, esquemas y respuestas con Identity OpenAPI; distinguir decisiones confirmadas, contrato propuesto y recomendaciones pendientes.
+- [ ] ID-0.3 Aprobar diseño persistente y entorno PostgreSQL descartable; obtener autorización explícita de BUILD B. La validación de documentos no la sustituye.
+
+### ID-A — Antecedente histórico, sin nuevas tareas de implementación
+
+Etapa A implementada y aprobada por el responsable de Identity en `8ca46e9`: base técnica, liveness, configuración, errores, correlación y logging sanitizado. Evidencia histórica: 12 passed, 1 warning Starlette/HTTPX, Ruff satisfactorio y HTTP real de salud con Uvicorn. No se marca una nueva tarea como realizada ni se atribuye una especificación previa inexistente; conservar esa base como regresión.
+
+### ID-B1 — Dominio y normalización (sin endpoints de negocio)
+
+- [ ] ID-B1.1 Implementar normalización de email mediante trim/minúsculas antes de formato y consultas; probar S01–S03 en unidad sin admitir emails inválidos ni equivalencias de proveedor.
+- [ ] ID-B1.2 Representar roles permitidos, múltiples, sin duplicados, sin jerarquía y con al menos uno para creación; probar S08–S11. No implementar alta privilegiada.
+
+### ID-B2 — Modelo persistente propio
+
+- [ ] ID-B2.1 Crear modelo identity.users con UUID, email normalizado único, display_name, password_hash opaco y created_at UTC; probar S12/S14 a nivel persistente sin credenciales reales.
+- [ ] ID-B2.2 Crear identity.user_roles con PK compuesta, FK interna y roles restringidos; probar S08–S11 y ausencia de roles huérfanos. Garantizar mínimo un rol mediante la operación transaccional propuesta, sin afirmar que FK/PK lo imponen por sí solas.
+
+### ID-B3 — Migraciones aisladas
+
+- [ ] ID-B3.1 Configurar SQLAlchemy/Alembic y versión en identity; migración solo de objetos propios; probar S15 en PostgreSQL 17 descartable autorizado, sin fallback compartido ni cambios de Compose raíz.
+
+### ID-B4 — Repositorio y atomicidad
+
+- [ ] ID-B4.1 Crear puerto/adaptador mínimo de creación con roles y búsqueda por UUID/email normalizado; verificar round-trip y S02.
+- [ ] ID-B4.2 Rechazar creación sin roles y confirmar usuario/roles conjuntamente; probar S11–S13 con rollback real ante fallo de rol, sin usuario parcial.
+
+### ID-B5 — Verificación y cierre de B
+
+- [ ] ID-B5.1 Probar UNIQUE concurrente sobre el mismo email normalizado y aislamiento de migración/SQL (S14–S15); distinguir error de email de otros errores de integridad. La traducción HTTP 201/409 se prueba en C.
+- [ ] ID-B5.2 Ejecutar tests unitarios/persistencia, regresión de A (S33–S36), Ruff check/format; registrar resultados, limitaciones y solicitar revisión sin avanzar automáticamente a C ni realizar operaciones Git sin autorización.
+
+### ID-C — Registro público (requiere autorización posterior)
+
+- [ ] ID-C.1 Acordar biblioteca/algoritmo/parámetros de hash antes de implementarlo; probar S16–S18. No persistir contraseñas reales en B ni fijar Argon2id como decisión ya aprobada.
+- [ ] ID-C.2 Implementar únicamente POST /v1/auth/register y DTO contractuales, normalización previa a formato y asignación CUSTOMER (S01/S03–S07).
+- [ ] ID-C.3 Probar contrato 201/409/422, límites/campos extra, concurrencia HTTP (S14), User sin hash y errores/correlación sin secretos (S17–S18/S32–S36); ejecutar Ruff y registrar evidencia.
+
+### ID-D — Login, perfil, JWT y JWKS (bloqueos explícitos)
+
+- [ ] ID-D.1 Resolver y revisar ID.7: claims definitivos, TTL, kid, provisión/custodia/rotación de claves, errores operativos y usuario inexistente en /me; acordar alta privilegiada e identidad interna antes de sus respectivos usos. No crear endpoints nuevos ni asumir que la aprobación persistente cubre estas decisiones.
+- [ ] ID-D.2 Implementar POST /v1/auth/login y emisión RS256 tras los acuerdos aplicables; probar S02/S03/S19–S22/S26–S28, TokenResponse y expiración coherente.
+- [ ] ID-D.3 Implementar GET /v1/users/me con bearerAuth y acuerdos de validación; probar S23–S25 sin introducir un rol privilegiado para el perfil propio.
+- [ ] ID-D.4 Implementar GET /.well-known/jwks.json con claves públicas utilizables; probar S29–S31 sin publicar parámetros privados.
+- [ ] ID-D.5 Probar casos negativos de autenticación y secretos (S18/S20–S25/S28/S30–S36), incluyendo kid desconocido/audiencia incorrecta según el acuerdo, verificar OpenAPI, ejecutar Ruff y solicitar revisión.
+
+### ID-E — Compatibilidad con Event (requiere autorización posterior)
+
+- [ ] ID-E.1 Verificar JWT/JWKS reales de Identity con el verificador original de Event en proceso aislado y sin editar su código (S26–S31); distinguir esa evidencia del cliente equivalente y de integración HTTP entre servicios.
+- [ ] ID-E.2 Verificar rol insuficiente, token de usuario rechazado en ruta interna y fallo JWKS con/sin caché según el consumidor; autenticación interna real bloqueada hasta aprobar mecanismo de emisión/provisión/renovación. No modificar las specs Event.
+
+### ID-F — Integración operativa (requiere autorización específica)
+
+- [ ] ID-F.1 Detectar entorno, recursos y puertos antes de preparar un despliegue aislado; no modificar infraestructura compartida ni ejecutar migraciones persistentes sin aprobación.
+- [ ] ID-F.2 Presentar evidencias/limitaciones y solicitar revisión; commit, push, PR o merge requieren autorización independiente. No sincronizar specs ni archivar automáticamente este change.
+
+**Trazabilidad:** ver matriz ID.8 de design.md. Todas las casillas nuevas permanecen pendientes; este bloque es planificación, no autorización de implementación. Decisiones de autenticación interna no definen una quinta operación Identity. Criterio de inicio B: revisión de especificación/modelo y autorización explícita; criterio de cierre B: aislamiento, normalización, roles válidos no vacíos, atomicidad, concurrencia, regresión A y Ruff verificados.

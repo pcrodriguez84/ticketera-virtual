@@ -4,6 +4,8 @@
 >> **Base:** `README.md`, `DECISIONES-consolidado.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.
 > **Etapa:** I — Core (backend, APIs, autenticación, compra de tickets y mockups).
 
+> **Ampliación Identity (24/11/2026):** Etapa A técnica aprobada por su responsable y registrada en `8ca46e9`. Se incorpora la propuesta funcional `specs/authentication/spec.md` y secciones aditivas propias en design/tasks; su revisión grupal sigue pendiente. El estado histórico de las secciones de Event/Sales no se redefine por esta ampliación.
+
 ## Why
 
 La ticketera requiere un núcleo demostrable que permita administrar eventos y comprar entradas sin sobreventa. El repositorio ya contiene un entorno Docker Compose con `dev`, `demo-api`, PostgreSQL 17 y RabbitMQ 4, así como OpenSpec/OpenCode. Sin embargo, aún no están definidos los límites de negocio, los contratos de comunicación ni los servicios funcionales. Es necesario acordarlos y especificarlos antes de generar código, respetando las ADR existentes.
@@ -55,7 +57,7 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 
 ### New Capabilities
 
-- `authentication`: identidad, registro, sesión y roles.
+- `authentication`: identidad, registro, login, perfil propio, roles, credenciales y JWT/JWKS mediante las cuatro operaciones existentes de `docs/api/identity-openapi.yaml`, sin endpoints adicionales.
 - `event-management`: administración, publicación y catálogo.
 - `ticket-inventory`: zonas, asientos, cupos y disponibilidad.
 - `ticket-purchasing`: reservas, expiración, confirmación simulada, concurrencia e idempotencia.
@@ -94,3 +96,9 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 4. Modelo de datos, migraciones, permisos PostgreSQL por servicio y errores de simultaneidad.
 5. Detalles de JWT (expiración, audiencias, rotación de claves, revocación), retención de logs y workflow CI.
 6. Revisión grupal y aplicación de los documentos en Git; ninguna decisión confirma una implementación existente.
+
+### Acuerdos de Identity para esta propuesta
+
+Confirmados por su responsable, sujetos a revisión de esta documentación compartida por el equipo: normalizar email con trim/minúsculas antes de validar formato, persistir o consultar; no admitir formatos inválidos; almacenar y devolver el email normalizado. Roles ADMIN/EVENT_OWNER/CUSTOMER sin jerarquía implícita; registro público solo CUSTOMER; múltiples roles sin duplicados y al menos uno por usuario creado exitosamente. PostgreSQL, esquema identity, tablas users y user_roles, con creación transaccional de usuario y roles.
+
+El OpenAPI Identity conserva su estado `0.1.0-propuesta`. Claims JWT definitivos, TTL, valor/política de kid, custodia de claves privadas, rotación, alta privilegiada, hash concreto y autenticación interna siguen pendientes; las observaciones del consumidor Event no los ratifican. Las tareas Identity futuras no se consideran implementadas ni autorizadas por la incorporación documental. No se amplía el alcance de Event/Sales ni se modifica su contrato.
