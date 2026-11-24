@@ -104,3 +104,108 @@ larga en el test; se corrigió y se repitieron todos los controles anteriores.
 Persiste el warning de deprecación Starlette/HTTPX ya documentado.
 No se amplió el alcance a negocio, JWT, persistencia ni Etapa B. No se realizaron
 operaciones Git de integración. Revisión y aprobación definitiva pendientes.
+
+## 2026-11-24 — Etapa B1: dominio, roles y email
+
+### Autorización, alcance y asistencia
+
+- Etapa A cerrada formalmente por el responsable y registrada en `8ca46e9`;
+  documentación OpenSpec registrada en `5ac4abb`, pendiente de ratificación grupal.
+  Las referencias a revisión pendiente anteriores son antecedentes históricos.
+- Autorización explícita de BUILD solo para ID-B1.1/ID-B1.2: normalización y
+  validación sintáctica de email, roles y User inmutable, unitarias y regresión A.
+- Asistencia de OpenCode (`openai/gpt-6.1-sol`); revisión de B1 pendiente.
+- Rama verificada `feature/identity-service`, árbol inicialmente limpio. No se
+  modificaron OpenSpec ni sus casillas: la autorización prohíbe editarlos.
+
+### Decisiones implementadas
+
+- `app/domain/email.py`: `normalize_and_validate_email` exige string y devuelve
+  exactamente `strip().lower()` después de validación sintáctica. No adopta el
+  valor normalizado por la biblioteca (por ejemplo NFC/IDNA), no modifica puntos
+  o sufijos + ni aplica reglas de proveedores. No convierte otros tipos a string.
+- `email-validator>=2.2,<3.0` es la única dependencia directa agregada. Se usa con
+  `check_deliverability=False` y sin admitir display names dentro del email.
+  Los errores de biblioteca se traducen a `InvalidEmailError("Invalid email")`,
+  sin incluir el valor original ni encadenar el mensaje de biblioteca al usuario.
+- `app/domain/user.py`: `Role` es StrEnum con ADMIN/EVENT_OWNER/CUSTOMER.
+  User es dataclass frozen, slots y argumentos por nombre. No importa FastAPI,
+  SQLAlchemy ni componentes de infraestructura.
+- id exige objeto UUID, sin convertir strings ni imponer versión o prohibición
+  del UUID nulo. display_name exige string de 1–120 caracteres y se conserva
+  exactamente, incluidos espacios; no agrega políticas de contenido.
+- El constructor recibe roles mediante lista o tupla explícita para detectar
+  duplicados antes de construir la tupla inmutable. Admite Role o sus strings
+  exactos, convirtiéndolos a Role; rechaza duplicados, vacíos, desconocidos y
+  contenedores ambiguos como un string o set. Copia defensiva de listas.
+- No hay roles por defecto, jerarquía ni asignación automática de CUSTOMER.
+  El registro público exclusivo CUSTOMER se implementará en C.
+- created_at exige datetime con offset efectivo, se convierte a UTC preservando
+  el instante y rechaza fechas que desborden al convertir. No genera UUID ni
+  obtiene la hora actual automáticamente.
+- `InvalidUserError` usa mensajes de invariantes sin reflejar entradas; el dominio
+  no define estados HTTP ni depende de AppError. No incluye password/password_hash.
+
+### Instalación aislada y problemas
+
+Se usó el venv existente del servicio, sin instalaciones globales:
+
+```text
+python -m pip --python services/identity-service/.venv/bin/python install "email-validator>=2.2,<3.0"
+```
+
+Instalados email-validator 2.4.0 y dependencia transitiva dnspython 2.9.2; idna
+3.20 ya estaba en el venv. dnspython es dependencia del paquete, pero la aplicación
+no ejecuta comprobaciones DNS/MX. Las pruebas interceptan resolución DNS y
+conexiones comunes para fallar si la validación intenta acceder a red.
+
+Primera ejecución: 99 passed, 1 warning, 24.53 s. Ruff detectó líneas largas y
+formato en los dos tests nuevos; se corrigieron y se repitió toda la suite y Ruff.
+
+### Resultados reales finales
+
+Directorio: `services/identity-service/`. 87 casos de dominio más 12 de Etapa A.
+
+| Comando | Resultado |
+| --- | --- |
+| `.venv/bin/python -m pytest` | **99 passed, 1 warning**, 19.11 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **17 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+
+Warning existente: deprecación Starlette/HTTPX TestClient, sin cambios en esa
+integración. No hubo pruebas fallidas. Se verificaron límites, tipos inválidos,
+UUID, timezone efectivo, conversión UTC, inmutabilidad, copia defensiva de roles,
+ausencia de roles implícitos, idempotencia y conservación de Unicode sin adoptar
+normalización adicional de la biblioteca.
+
+### Trazabilidad OpenSpec y cobertura pendiente
+
+| Escenario | Cobertura de B1 | Pendiente fuera de B1 |
+| --- | --- | --- |
+| S01 | Normaliza antes del formato y conserva email normalizado en User | Persistir y devolver por API |
+| S02 | Variantes equivalentes producen la misma clave de consulta | Repositorio y login reales |
+| S03 | Error de dominio por tipo/formato inválido tras normalizar | Traducción HTTP 422 y ausencia de efectos externos |
+| S08 | Conserva múltiples roles explícitos en memoria | Persistencia y round-trip |
+| S09 | Ningún rol implica otros | Verificación persistente |
+| S10 | Rechaza roles duplicados y desconocidos | Restricciones de integridad DB |
+| S11 | Rechaza construcción sin roles | Operación transaccional sin commit parcial |
+
+Las invariantes unitarias de B1 están verificadas. Los escenarios completos que
+hablan de HTTP/persistencia quedan parcialmente cubiertos; no se marca ninguna
+tarea OpenSpec ni se afirma completar B2/B4/C/D.
+
+### Límites y decisiones pendientes
+
+- No se implementaron bases, migraciones, repositorios, HTTP de negocio, hash,
+  autenticación, JWT/JWKS ni alta privilegiada; no se inició B2.
+- La sintaxis admitida corresponde a email-validator con los flags indicados;
+  no demuestra existencia de buzón. La biblioteca aplica criterios sintácticos
+  propios sobre Unicode y dominios especiales. Su resultado de normalización
+  no es nuestra clave: solo strip/lower está autorizado. Esto puede conservar
+  distintas representaciones Unicode de aspecto similar como identidades distintas.
+- Unicidad global y atomicidad requieren PostgreSQL en etapas posteriores.
+- Hash, claims, TTL, custodia/rotación de claves e identidad interna siguen pendientes.
+- Solo se ajustaron archivos del servicio: pyproject, paquete domain, sus tests
+  y esta bitácora. No se realizaron commit, push, merge ni cambios de rama.
+- Solicitar revisión antes del cierre de B1; no avanzar automáticamente.
