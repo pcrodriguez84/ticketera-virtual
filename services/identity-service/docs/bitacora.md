@@ -767,3 +767,275 @@ Solo persiste el warning histórico Starlette/HTTPX en la suite completa.
   - Verificaciones efectivas de conexión, privilegios y aislamiento.
   - Ejecución y limpieza real en B3-B2.
 - No se autoriza avanzar a B3-B1b.2/.3/.4, B3-B2 ni B4.
+
+## 2026-11-24 — B3-B1b.2: fixture administrativo y matriz preparados offline
+
+### Autorización y alcance
+
+- B3-B1b.1 cerrado en `ebcda32a69f96cd41e0c69bccb13b95658559d24`.
+  Rama `feature/identity-service`, HEAD coincidente y árbol inicialmente limpio.
+- El responsable autorizó BUILD de B3-B1b.2, exclusivamente offline, sin ejecutar
+  Docker, PostgreSQL ni migraciones reales. Asistencia OpenCode (`openai/gpt-6.1-sol`).
+- Antes de escribir se informaron tres límites del API anterior: sin comprobaciones
+  SQL acreditadas, evidencia limitada a cinco nombres y frontera administrativa
+  diferente. Se recibió autorización explícita para ampliar únicamente
+  `integration/connections.py`, `contracts.py` y `evidence.py` además del alcance.
+- Se crean fixture.py, conftest.py, los cuatro módulos test_* PostgreSQL previstos
+  y `tests/infrastructure/test_integration_fixture.py`. Se actualizan los tres
+  módulos anteriores y docs/migrations.md + esta bitácora. Total: doce archivos.
+- No se necesitó modificar pyproject: `testpaths=["tests"]` ya excluye integración.
+
+### Interfaz y resultados cerrados
+
+- Nueva entrada `execute_verification(capability, secrets, VerificationOperation)`
+  sobre el mismo ciclo privado que execute_migration. Reutiliza acreditación,
+  consumo único, reinspección, destino/PG*/HOME/logging, NullPool, identidad del
+  driver y cleanup. No recibe SQL, callbacks, conexiones, URLs o kwargs libres.
+- Veinte operaciones cerradas en cuatro familias de comprobación, con dispatch
+  estático a código conocido. Incluyen dos auditorías de persistencia sobre una
+  conexión nueva, distintas de los casos que inducen fallos.
+- Todos los pasos Alembic, incluidas guardia CURRENT y reconstrucción del fixture
+  de los grupos autorizados, invocan únicamente el coordinador público B3-B1a.
+- Lock no bloqueante de la fábrica para evitar superposición de las operaciones
+  y de los parches temporales de fallo. Cierre/disposición en finally con liberación
+  del lock, incluso si falla una de las limpiezas. El futuro runner debe ser aislado
+  y no ejecutar clientes Alembic externos concurrentes en ese proceso.
+- El manifiesto conserva sus campos, ampliando operations a la unión explícita
+  de familias enum y hasta 32 permisos. VerificationResult añade aserciones cerradas;
+  la evidencia admite hasta 32 resultados únicos y conserva su máximo de 16 KiB.
+- PASSED requiere checks completos de ejecución/cleanup y todas las aserciones
+  del grupo. BLOCKED no declara verificaciones ejecutadas. Handler vacío o permiso
+  ausente no devuelve éxito. Una auditoría sola no declara atomicidad inducida.
+- `_inspect_created_resources` sigue bloqueado por defecto. Los éxitos offline
+  usan dobles; no se crea una ruta real de acreditación ni un atajo administrativo.
+
+### Preparación administrativa sin ejecución
+
+- BootstrapPlan/AdminStep/FixtureRoles/FixtureScenario tipan fases, ámbito y material
+  SQL. No hay fábrica administrativa, ejecutor ni llamadas de conexión en fixture.py.
+- Cuenta administrativa esperada, derivada del run ID y creada por el futuro
+  bootstrap del contenedor; no se acepta ni distribuye su contraseña al migrador.
+- Propietario control y propietario de señuelos NOLOGIN separados. Migrador LOGIN,
+  NOINHERIT, NOSUPERUSER/NOCREATEDB/NOCREATEROLE/NOREPLICATION/NOBYPASSRLS, sin membresías
+  en baseline. Grupo NOLOGIN adicional solo para escenarios negativos de membresía.
+- Roles y contraseña SCRAM se preparan en transacción administrativa; CREATE DATABASE
+  es un paso separado que exige autocommit, sobre template0, UTF8 y locale C/libc.
+  Las restantes fases preparan la nueva base, no una compartida.
+- REVOKE ALL sobre base a PUBLIC, CONNECT explícito al migrador, revocación de CREATE
+  público, identity precreado vacío del migrador y esquemas ajenos de otros dueños.
+- Marcador: singleton PK/CHECK limita a una fila como máximo; una inserción única
+  parametrizada y solo USAGE/SELECT del migrador preservan exactamente una en baseline.
+  No se atribuye al CHECK garantía de existencia mínima ni resistencia a DELETE
+  administrativo. MARKER_ABSENT omite la fila solo como perfil negativo explícito.
+- Señuelos events.probe/sales.probe y sus tablas alembic_version propias. No se
+  precrea identity.alembic_version, no se usa SECURITY DEFINER ni cascadas.
+- Identificadores con psycopg.sql.Identifier y nonce/run_id enlazados. El DDL de
+  contraseña no admite bind de servidor: su materialización privada usa Literal.
+  Ese SQL puede contener secretos y no es resultado ni evidencia exportable.
+- Nueve perfiles negativos, cada uno ligado a su único permiso de verificación,
+  preparados antes del runner: columna I/U/REFERENCES, MAINTAIN, PUBLIC, herencia,
+  membresía, marcador ausente y dueño incorrecto. Un run independiente por perfil;
+  sin cambios administrativos ni credenciales administrativas en las comprobaciones.
+
+### Matriz preparada
+
+- 18 nodos pytest/20 operaciones: ciclo upgrade-current-check-upgrade repetido,
+  downgrade repetido/nuevo upgrade; tablas/tipos/nombres de constraints/versionado;
+  PK/FK/UNIQUE/CHECK/NOT NULL, límites de nombre y ausencia de cascadas.
+- UUID y TIMESTAMPTZ con offset/microsegundos; pg_catalog.C, mayúsculas y NFC/NFD.
+  Datos sintéticos de DML dentro de transacción revertida y savepoints por error.
+- Atomicidad: fallos conocidos tras crear users, tras borrar user_roles y después
+  del versionado antes del commit. Parches privados y acotados, sin callbacks del
+  llamador. Upgrade exige fixture fresco sin tabla de versión; no se borra esa tabla
+  manualmente. Downgrade confirma primero un usuario/rol sintético para probar rollback.
+- Auditorías posteriores abren otra conexión mediante otra capacidad; las parejas
+  requieren ambos permisos y orden de ejecución. Auditoría de estado no reemplaza
+  la prueba que induce el fallo.
+- CURRENT/CHECK comparan catálogo/versión/huellas internas de datos Identity antes
+  y después; CHECK exige ausencia de diferencias. Comparación de catálogo de señuelos
+  incluye esquemas, propietarios, ACL, columnas y constraints, sin leer sus filas.
+- Marcador positivo/read-only y rechazos específicos de nonce aleatorio incorrecto,
+  ausencia y propietario inesperado. Grants reales previstos con consultas de señales
+  efectivas, ACL PUBLIC grantee=0 y opciones INHERIT/SET antes del rechazo coordinador.
+- Conftest no abre conexiones al importar/recolectar. Loader no operativo produce
+  UsageError con `B3-B2 BLOCKED` sin runtime confiable; no se usa pytest.skip.
+
+### Verificaciones reales de esta sesión (solo offline)
+
+Directorio: `services/identity-service/`; venv existente, sin instalar dependencias.
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/infrastructure/test_integration_fixture.py` | **61 passed**, 105.46 s |
+| `.venv/bin/python -m pytest` | **549 passed, 1 warning**, 151.44 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **44 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Comprobación final de conjunto exacto mediante Git: doce archivos autorizados,
+siete nuevos y cinco modificados; índice vacío, rama `feature/identity-service`
+y HEAD `ebcda32a69f96cd41e0c69bccb13b95658559d24` intactos. Sin otros cambios
+ni archivos sin seguimiento ajenos al alcance. Componentes protegidos intactos.
+
+Se conservan las 488 pruebas anteriores y se añaden 61 pruebas offline. Los tests
+bloquean construcción/conexiones reales y red mediante dobles; los intérpretes hijos
+también están bloqueados. Se verifican importación, colección de 18 casos reales,
+exclusión de la suite ordinaria y error controlado al intentar un caso sin contexto.
+Los 18 casos de PostgreSQL NO se ejecutaron ni se presentan como aprobados.
+
+La primera ejecución focalizada dio 53 passed/2 failed: un valor sintético de
+inyección contenía espacios prohibidos por el contrato de secretos y el assert de
+recolección esperaba el resumen que -qq oculta. Se ajustaron esos tests sin relajar
+contratos. Después pasaron 202 pruebas combinadas con las regresiones de B3-B1b.1;
+se añadieron seis casos antes de las ejecuciones finales. Ruff señaló imports y
+formato/líneas, corregidos. Solo persiste el warning histórico Starlette/HTTPX.
+
+### Garantías y decisiones aún pendientes
+
+- No se ejecutó SQL PostgreSQL: composición local, planificación y dobles no prueban
+  sintaxis/ACL/DDL efectiva, rollback, collation, tipos, autogeneración o aislamiento.
+- Faltan acreditación Docker real, autenticación del canal host–runner y loader
+  confiable. Un contrato o JSON válido sigue sin ser una prueba de procedencia/ejecución.
+- La interfaz administrativa operativa requiere revisión posterior: cuenta/credencial
+  separada, aprobación por fase y ámbito, acreditación del setup (no la observación
+  actual solo de PostgreSQL/runner), logging/servidor validados antes de secretos,
+  CREATE DATABASE fuera de transacción y limpieza garantizada. No se implementó.
+- El futuro runner debe seleccionar casos según el perfil/manifiesto, preparar un
+  run por escenario negativo y un fixture fresco para upgrade rollback. No se permite
+  ocultar permisos faltantes o pruebas no ejecutadas mediante skips/aprobaciones.
+- Continúan pendientes HBA/logging real, transporte/stdin, HOME/tmpfs, timeouts del
+  entorno, recursos Docker y ejecución/limpieza en B3-B2. El escenario complementario
+  de creación transaccional del esquema desde cero no forma parte del flujo principal.
+- Sin cambios de app/migration_online, migration_config, migrations/env, revisión
+  histórica, modelos, filtros, pyproject, OpenSpec, Compose, devcontainer o servicios
+  ajenos. Sin Dockerfile, runner, bootstrap.sh, PowerShell ni lockfile.
+- Sin commit, push, merge o cambio de rama. B3-B1b.2 queda para revisión; detenerse
+  sin avanzar a B3-B1b.3/.4, B3-B2 ni B4.
+
+### Correcciones autorizadas tras auditoría H1–H7
+
+El responsable autorizó corregir H1–H4 y dejar H5–H7 con criterios verificables,
+dentro de los mismos doce archivos de B3-B1b.2. Los resultados siguientes actualizan
+los del BUILD inicial; no se autoriza commit ni ejecución real.
+
+**H1 — Subpasos ejecutables.** Tabla total e inmutable VERIFICATION_SUBSTEPS, con
+permisos explícitos por cada VerificationOperation. CURRENT solamente en negativos
+y auditorías; CURRENT/UPGRADE en upgrade rollback; CURRENT/DOWNGRADE/UPGRADE en
+reconstrucción/downgrade rollback; esos tres más CHECK en ciclo, aislamiento y
+divergencia. El manifiesto autoriza el grupo, la tabla limita cada subpaso.
+
+La fábrica crea un contexto congelado ligado a conexión, settings, target,
+verificación y vigencia. `_migrate` valida antes del coordinador. Ausencia de
+contexto, conexión/settings diferentes, target no permitido o subpaso adicional
+provocan rechazo. La denegación invalida la ejecución aunque el handler la capture.
+Solo MARKER_INVALID puede cambiar el nonce conservando toda la identidad pública.
+ContextVar.reset en finally y el lock se liberan también ante KeyboardInterrupt.
+No se admiten callbacks, permisos genéricos o elevación dinámica; B3-B1a intacto.
+
+**H2 — Divergencia controlada.** Nuevo grupo AUTOGENERATION_DIVERGENCE: reconstruye,
+confirma datos sintéticos y exige CHECK limpio. Modifica temporalmente nullable
+de identity.users.display_name, una categoría comparada por Alembic estándar.
+Acepta solo el rechazo real del validador de alcance por AlterColumnOp de esa
+columna (existing_nullable True, modify_nullable False), comprobando tipo/mensaje,
+frame del validador y operación. No basta un error genérico con el mismo texto.
+SET NOT NULL en finally, CHECK posterior y comparación de estado completo y
+señuelos. Error SQL/acreditación, diferencia de otra columna, no detección,
+restauración fallida o estado cambiado impiden PASSED. No cambia ORM ni revisión.
+
+**H3 — Datos existentes.** READ_ONLY_ISOLATION confirma un usuario y sus tres roles
+antes de la primera instantánea. Compara catálogo/restricciones, versión, cantidades
+y huellas después de CURRENT/CHECK, junto con events/sales. La reconstrucción y el
+seed son preparación explícita; no se llama read-only al grupo completo. Las huellas
+normalizan TIMESTAMPTZ mediante SET LOCAL TIME ZONE UTC por transacción.
+
+**H4 — Auditoría persistida fuerte.** RollbackSnapshot guarda exclusivamente hashes
+SHA256 de tablas/relaciones/columnas/constraints/namespace-ACL/versión, huellas de
+contenido sintético y señuelos, más cantidades. El origen compara el estado tras
+cada fallo y solo deja una expectativa utilizable si terminan aserciones y cleanup.
+La expectativa privada se liga a run/correlación, código/daemon/imágenes/recursos y
+destino, tiene vencimiento, uso único y referencia débil a la conexión original.
+No contiene filas, SQL, credenciales o nonce y no es RunEvidence serializable.
+
+La auditoría consume esa expectativa y exige otra Connection y backend_pid, con
+identidad acreditada y todas las huellas/cantidades idénticas. No basta contar filas.
+Origen fallido, expectativa ausente/vencida/reutilizada, estado parcial, mismo
+backend/conexión o handler que no compara no producen PASSED. Se publican expectativas
+solo después de close/dispose correctos; un rerun fallido invalida la anterior.
+Registro limitado a 32, vencidas eliminadas. Pareja en orden, mismo proceso aislado,
+sin operaciones intercaladas, conexiones NullPool distintas; no se transfiere por JSON.
+
+### Criterios posteriores obligatorios H5–H7
+
+- H5: futuro ejecutor administrativo debe agrupar ROLES en una conexión/transacción
+  única (SET LOCAL y ALTER ROLE PASSWORD juntos); CREATE DATABASE fuera de transacción
+  con autocommit; conexión y verificación explícitas de base destino, credenciales
+  administrativas fuera del runner migrador, fallo seguro, rollback/cierre y limpieza
+  del inventario propio ante errores parciales. No se implementa ejecutor en esta etapa.
+- H6: el lock solo protege la fábrica local; las instantáneas no se presentan como
+  snapshot MVCC único frente a escritores externos. B3-B2 debe verificar exclusividad
+  de IDs/red/miembros/clientes/sesiones, ausencia de escritores ajenos y orden serial,
+  especialmente entre fallo y auditoría. Interferencia invalida la ejecución.
+- H7: CHECK no demuestra equivalencia exhaustiva: server defaults desactivados y
+  plugin opt-in de CHECK constraints no habilitado automáticamente. Complementar con
+  catálogo/DML. B3-B2 deberá probar el nullable divergente, rechazo específico,
+  restauración y CHECK limpio posterior; no se atribuye sensibilidad a categorías
+  no comparadas. Tabla de versión vacía tras downgrade online sigue siendo la
+  expectativa de Alembic 1.20.1; rollback de upgrade fresco debe dejarla ausente.
+
+Los criterios detallados y la política exacta se registraron en docs/migrations.md.
+No se afirma que las verificaciones offline hayan demostrado comportamiento real
+de PostgreSQL o autenticidad de los recursos Docker.
+
+### Resultados reales después de las correcciones
+
+Directorio: services/identity-service/, venv existente, sin nuevas dependencias.
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/infrastructure/test_integration_fixture.py` | **114 passed**, 107.54 s |
+| `.venv/bin/python -m pytest` | **602 passed, 1 warning**, 153.90 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **44 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Verificación final del conjunto exacto mediante Git: los doce archivos autorizados
+de B3-B1b.2 (siete nuevos/cinco modificados), índice vacío y componentes protegidos
+intactos. Misma rama feature/identity-service y HEAD
+`ebcda32a69f96cd41e0c69bccb13b95658559d24`, sin otros archivos ajenos sin seguimiento.
+
+Incremento neto de 53 casos sobre las 549 pruebas del BUILD inicial. La matriz real
+queda en 19 nodos/21 operaciones cerradas. Solo se recolectó: no se ejecutaron casos
+contra PostgreSQL. Los tests verifican en intérpretes hijos bloqueados importación,
+colección, exclusión ordinaria y fallo explícito sin contexto, sin aprobado ni skip.
+
+Las pruebas nuevas cubren tabla de permisos, contexto ausente/falso/expirado,
+denegación no suprimible, limpieza ante interrupción, conexión/settings/target
+ligados, divergencia específica y restauración ante errores, seed confirmado,
+comparación de todos los componentes de rollback, origen válido obligatorio,
+conexión/backend nuevos, uso único y vencimiento de expectativas y privacidad.
+
+La primera ejecución rápida dio 101 passed/2 failed: el doble de dispatch todavía
+exigía la operación de auditoría mientras se preparaba su origen obligatorio. Se
+corrigió el doble sin relajar los controles. Posteriormente pasaron 108 y luego
+111 casos rápidos; los tres tests con intérpretes hijos se incluyeron en las
+ejecuciones completas finales. Ruff señaló imports/formato y un assert genérico
+de excepción, reemplazado por tipos específicos. Persiste solo Starlette/HTTPX.
+
+### Límites y detención
+
+- Acreditación real y canal PowerShell–runner, runtime loader y ejecutor administrativo
+  siguen pendientes de revisión. `_inspect_created_resources` continúa bloqueado.
+- La expectativa es privada del proceso; no sustituye acreditación ni permite cargar
+  un estado esperado externo. La privacidad Python no resiste código malicioso en
+  el mismo proceso. JSON válido no es prueba criptográfica de ejecución.
+- B3-B2 deberá confirmar reflexión nullable y forma de operaciones en Alembic 1.20.1,
+  restauración física, transacciones/cierre real, backend_pid nuevo, igualdad de
+  huellas UTC y ausencia de modificaciones persistentes. Si la conexión o restauración
+  falla no se afirma reparación: la ejecución falla y debe limpiarse el fixture.
+- Siguen pendientes exclusividad/aislamiento reales, HBA, logs y transporte, ACL,
+  tipos/collation/versionado y prueba complementaria del esquema desde cero.
+- No hubo Docker, PostgreSQL, conexiones reales, instalación, commit, push, merge o
+  cambio de rama. Sin archivos fuera de los doce autorizados; componentes protegidos
+  intactos. Detenerse para revisión antes de cierre/commit y sin avanzar de incremento.

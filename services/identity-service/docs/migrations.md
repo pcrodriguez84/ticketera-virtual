@@ -1,8 +1,9 @@
-# Migraciones Identity — B3-A y coordinación offline B3-B1a
+# Migraciones Identity — coordinación y preparación offline B3
 
 Estado: B3-A cerrado en `a2c88dfda96d74eed76567cd8bfabb685392130d`.
 B3-B1a cerrado en `65c397469c05467358fae250d96f380d33de5e74`, exclusivamente
-offline. B3-B1b.1 incorpora contratos, preconexión y evidencia con pruebas offline.
+offline. B3-B1b.1 cerrado en `ebcda32a69f96cd41e0c69bccb13b95658559d24`.
+B3-B1b.2 prepara planes administrativos y comprobaciones enumeradas, solo offline.
 No autoriza conexiones reales. Los restantes incrementos de B3-B1b y B3-B2
 (ejecución Docker/PostgreSQL) requieren revisión y autorización separadas.
 
@@ -229,9 +230,10 @@ y versionado, fallo inducido y comprobación desde otra conexión. No utiliza
 `SECURITY DEFINER` ni amplía la entrada principal, que siempre exige el esquema
 precreado. Ese escenario no está implementado ni ejecutado en B3-B1a.
 
-## B3-B1b / B3-B2 pendientes de autorización
+## Ejecución de recursos y B3-B2 pendientes de autorización
 
 No se crea todavía una herramienta de gestión Docker ni un Compose adicional.
+Los planes SQL y casos de B3-B1b.2 no ejecutan ni provisionan esos recursos.
 Antes de implementarlos, confirmar disponibilidad y modo de acceso desde el
 entorno de desarrollo. Recursos propuestos:
 
@@ -334,8 +336,10 @@ constituyen una firma o prueba de que las verificaciones declaradas ocurrieron.
 
 ### Fábrica cerrada y entrega al coordinador
 
-`execute_migration(capability, secrets, operation)` es la única entrada de
-migración. No devuelve una conexión: entrega internamente la conexión nueva al
+`execute_migration(capability, secrets, operation)` es la entrada de
+migración. B3-B1b.2 añade `execute_verification` sobre el mismo ciclo de conexión,
+para grupos enumerados descritos más abajo. Ninguna devuelve una conexión:
+la primera entrega internamente la conexión nueva al
 `run_migration` aprobado de B3-B1a y devuelve un CaseResult solo tras cleanup
 satisfactorio. No existe entrada administrativa; sus credenciales/modos no forman
 parte del contrato y el usuario migrador se deriva del run ID.
@@ -410,3 +414,307 @@ No se necesitó crear los dos módulos de pruebas opcionales.
 No se instalaron dependencias ni se modificó pyproject. La suite normal sigue
 siendo offline. Nada de este incremento ejecuta fixture SQL, Docker o PostgreSQL;
 las garantías efectivas de entorno, acreditación y base real quedan para B3-B2.
+
+## B3-B1b.2 — plan administrativo y matriz real preparada, sin ejecución
+
+El responsable amplió explícitamente el alcance a `integration/connections.py`,
+`contracts.py` y `evidence.py` tras identificar que la entrada de migraciones no
+permitía inspección/DML de prueba ni expresar la matriz completa. Los contratos
+previos de migración siguen aceptándose; las nuevas operaciones son valores
+enumerados distintos. No se modifican el coordinador/config/env B3-B1a, revisión
+histórica, ORM, filtros o pyproject.
+
+### Interfaz cerrada de verificaciones
+
+`execute_verification(capability, secrets, VerificationOperation)` comparte con
+`execute_migration` la acreditación, consumo de un solo uso, reinspección, validación
+de destino/secretos/PG*/HOME/logging, Engine NullPool, identidad efectiva y cleanup.
+No acepta SQL, callbacks, funciones, conexiones, URLs o parámetros adicionales.
+El inspector permanece bloqueado con `provenance_unavailable` por defecto.
+
+Un lock no bloqueante impide ejecutar dos operaciones de esta fábrica a la vez.
+También protege los puntos de fallo fijos de las pruebas de rollback, que parchean
+temporalmente Operations/MigrationContext y restauran los métodos al finalizar.
+No son hooks suministrados por un llamador. El futuro runner debe ejecutar estos
+casos en proceso aislado, sin otros clientes/hilos Alembic externos a la fábrica.
+
+La autorización de un grupo incluye sus pasos internos conocidos: CURRENT como
+guardia, reconstrucción de tablas cuando corresponde y migraciones del ciclo.
+Todos esos pasos Alembic usan exclusivamente `run_migration` B3-B1a. No se exige
+que el manifiesto otorgue aparte cada subpaso, pero debe otorgar explícitamente
+el grupo entero; no se puede convertir una autorización de migración en una de
+verificación ni usar operaciones libres.
+
+Las operaciones negativas de privilegios solo consultan catálogo del fixture y
+comprueban identidad antes de exigir el rechazo del coordinador; no ejecutan DML
+con esos permisos excesivos. Los grupos normales se acreditan también mediante
+CURRENT antes de las comprobaciones SQL. Las consultas/DML de prueba son privadas,
+estáticas y limitadas a Identity y a metadatos de los señuelos del fixture.
+
+### Plan administrativo: datos y SQL, nunca un ejecutor
+
+`build_bootstrap_plan(manifest, secrets, scenario)` en `fixture.py` valida datos
+y construye BootstrapPlan/AdminStep con fases y ámbito explícitos. No crea Engine,
+conexiones, bases ni objetos. No hay método execute ni entrada administrativa
+operativa. Construir un plan no acredita que el destino exista o sea descartable.
+
+| Fase | Ámbito futuro | Operaciones preparadas |
+| --- | --- | --- |
+| ROLES | Conexión administrativa del clúster, transacción | SCRAM-SHA-256 local, propietarios NOLOGIN, migrador LOGIN/NOINHERIT sin flags privilegiados y contraseña explícita |
+| DATABASE | Administrativo del clúster, **fuera de transacción** | CREATE DATABASE derivada del run ID, propietario administrativo, template0, UTF8, locale C/libc |
+| HARDEN | Nueva base, transacción administrativa | REVOKE ALL de base a PUBLIC, CONNECT al migrador, revocar CREATE público de public |
+| SCHEMAS | Nueva base, misma preparación administrativa | identity vacío del migrador; control/señuelos con propietarios NOLOGIN diferentes; revocar permisos PUBLIC |
+| MARKER | Nueva base | Tabla ordinaria, propiedad de control, una inserción parametrizada, USAGE/SELECT al migrador |
+| DECOYS | Nueva base | events.probe, sales.probe y tablas alembic_version ajenas; propietarios/ACL propios |
+| NEGATIVE_SCENARIO | Nueva base, si está autorizado | Grant de columna, MAINTAIN, PUBLIC, membresía o propiedad incorrecta explícita |
+
+El administrador `identity_admin_<run_id>` ya debe existir por el bootstrap del
+servidor descartable. El plan no recibe su contraseña ni la entrega al migrador.
+Control y señuelos tienen roles distintos. Solo los escenarios de membresía
+añaden un grupo NOLOGIN; sus opciones INHERIT/SET son explícitas de PostgreSQL 17.
+No se concede CREATE/TEMP sobre la base al migrador, no hay SECURITY DEFINER,
+cascadas ni precreación de `identity.alembic_version`.
+
+Identificadores mediante psycopg.sql.Identifier, nonce/run_id mediante binds del
+INSERT. ALTER ROLE PASSWORD es DDL de utilidad que no admite bind de servidor:
+su materialización privada utiliza psycopg.sql.Literal. El plan conserva el secreto
+como SecretStr, sin incluirlo en repr/outline; el SQL materializado puede contener
+la contraseña y **no es evidencia ni se debe registrar/exportar**. Ninguna función
+lo ejecuta. El adaptador administrativo futuro deberá controlar logging antes de
+materializar y sanitizar errores, sin volcar SQL, bindings o variables locales.
+
+El marcador usa singleton smallint PRIMARY KEY y CHECK(singleton=1): la restricción
+garantiza **como máximo** una fila. La inserción única durante bootstrap y la ausencia
+de DML para el migrador preservan exactamente una en el flujo normal. No se atribuye
+al CHECK capacidad para impedir un DELETE administrativo. MARKER_ABSENT omite
+deliberadamente la inserción como escenario negativo; MARKER_OWNER usa el propietario
+de señuelos para la tabla, manteniendo el esquema de control separado.
+
+Cada escenario negativo exige su operación específica como único permiso del
+manifiesto; no se mezcla con el baseline. Preparar cada uno en un run independiente
+evita mutar ACL con credenciales administrativas durante las migraciones. El runner
+futuro debe seleccionar los nodos de pytest correspondientes al manifiesto: ejecutar
+toda la matriz con un único perfil negativo debe fallar, no omitir casos con skip.
+
+### Matriz implementada: 19 nodos pytest / 21 operaciones cerradas
+
+| Grupo / archivo | Aserciones previstas para B3-B2 |
+| --- | --- |
+| CYCLE / test_migrations_postgres.py | upgrade, current, check, upgrade repetido; downgrade dos veces; nuevo upgrade; revisión exacta, esquema conservado y catálogo ajeno igual |
+| CATALOG | Tablas, tipos/NOT NULL, nombres de restricciones, tabla de versión y FK sin ON DELETE/UPDATE CASCADE |
+| READ_ONLY_ISOLATION | Tras reconstruir, confirma un usuario con sus tres roles; catálogo, versión, cantidades y huellas iguales antes/después de CURRENT/CHECK; señuelos intactos |
+| AUTOGENERATION_DIVERGENCE | Detecta DROP NOT NULL temporal de display_name por la ruta de autogeneración; restaura en finally, vuelve a CHECK y compara estado completo/señuelos |
+| CONSTRAINTS / test_postgres_constraints.py | PK simple/compuesta, UNIQUE email, FK y borrado restringido, CHECK, VARCHAR 120/121, NOT NULL en todas las columnas; SQLSTATE esperados con savepoints |
+| TYPES_COLLATION | UUID, instante TIMESTAMPTZ/microsegundos/offset, collation pg_catalog.C, emails case-sensitive, NFC/NFD y longitud Unicode por caracteres |
+| UPGRADE_ROLLBACK / test_migration_transactions.py | Fixture inicialmente vacío; fallos tras users y tras versionado antes del commit; no persisten tablas ni versión |
+| DOWNGRADE_ROLLBACK | Fallos tras DROP user_roles y tras borrar versión; catálogo, versión y huellas de filas sintéticas restaurados |
+| Dos operaciones AUDIT | Otra capacidad/conexión/backend; compara expectativa privada previa de catálogo, restricciones, versión, huellas/cantidades y señuelos; sin origen válido no se ejecuta |
+| MARKER_VALID/INVALID/ABSENT/OWNER / test_postgres_privileges.py | Aceptación del marcador normal y lectura solamente; rechazo específico de nonce aleatorio incorrecto, fila ausente o propietario diferente |
+| COLUMN_INSERT/UPDATE/REFERENCES | has_any_column_privilege verdadero con grant por columna y sin grant de tabla; señal detectada y rechazo del coordinador |
+| MAINTAIN | Permiso efectivo y señal de tabla; rechazo del coordinador |
+| PUBLIC_COLUMN_UPDATE | Grant de columna a grantee=0 en aclexplode; permiso efectivo y rechazo |
+| INHERITED_COLUMN_UPDATE / MEMBERSHIP | pg_auth_members con INHERIT/SET esperados, privilegio efectivo cuando corresponde y rechazo por membresía |
+
+Los fallos de restricciones se aíslan con savepoints y los datos sintéticos de esos
+grupos se revierten al finalizar. Los fallos de migración revierten mediante la
+transacción externa del coordinador. El escenario de downgrade confirma primero
+un usuario sintético con sus tres roles para poder probar restauración. El de upgrade
+requiere un baseline fresco, sin tabla de versión: no borra manualmente esa tabla
+para preparar el caso. Las parejas de rollback/audit necesitan ambos permisos
+explícitos y deben ejecutarse en ese orden sobre el mismo run.
+
+No se consultan filas de events/sales: se comparan metadatos de sus relaciones,
+esquemas, propietarios y ACL. Las huellas de Identity se calculan en PostgreSQL
+sobre datos sintéticos y permanecen internas; no se devuelven filas al API ni a
+la evidencia. Igualdad antes/después acredita persistencia observada, no una
+transacción declarada READ ONLY ni ausencia de todo efecto interno del servidor.
+
+### Resultados y bloqueo explícito
+
+El manifiesto admite hasta 32 permisos enumerados de ambas familias y la evidencia
+hasta 32 casos únicos, conservando los límites de bytes de B3-B1b.1. CaseResult queda
+reservado a migraciones/preconexión; VerificationResult añade aserciones enum por
+grupo. PASSED exige código none, los cinco checks de ejecución/cleanup y la lista
+completa de aserciones del grupo. BLOCKED no puede declarar checks/aserciones de
+verificación ejecutadas. Un handler vacío no produce PASSED y un resultado de
+auditoría no sustituye las aserciones del caso que induce el fallo.
+
+Los contratos son datos, no firmas: fabricar JSON con todos esos campos no prueba
+ejecución. El futuro productor confiable debe usar únicamente los resultados de
+la fábrica y autenticar su canal. En este incremento no puede obtenerse capacidad
+real por la ruta predeterminada; los éxitos offline provienen exclusivamente de
+dobles. No se recopila evidencia de PostgreSQL ejecutado.
+
+`integration/conftest.py` no carga archivos, flags o credenciales por entorno.
+Su loader está sin implementar y produce `pytest.UsageError` con `B3-B2 BLOCKED`
+si se intenta ejecutar un caso sin runtime confiable. Importar/recolectar no llama
+al loader ni conecta. No se utiliza pytest.skip. `testpaths=["tests"]` ya excluye
+la matriz real de la suite ordinaria; no se necesitó modificar pyproject.
+
+### Fronteras que siguen pendientes
+
+- Adaptador real de acreditación Docker y autenticidad del canal host–runner.
+- Runtime loader del runner; selección de perfiles/nodos sin omisiones silenciosas.
+- Interfaz administrativa operativa, separada de la fábrica migradora. Debe ligar
+  aprobación, plan, daemon/IDs/imagen/red, cuenta administrativa y fase/ámbito;
+  verificar logging/servidor antes de SQL; permitir CREATE DATABASE fuera de
+  transacción y el resto de fases en sus transacciones previstas; cerrar y
+  descartar credenciales antes del runner migrador. No debe reutilizar una
+  capacidad migradora o aceptar que el plan se declare autorizado a sí mismo.
+- La observación actual describe solo PostgreSQL/runner tras retirar setup:
+  no acredita el contenedor administrativo. Esa fase necesita contrato/contexto
+  independiente y revisión explícita antes de implementar su ejecución.
+- Compatibilidad efectiva de SQL/ACL/DDL, grants de columna/PUBLIC/herencia/MAINTAIN,
+  HBA/logs, transacciones, collation, autogeneración y cierre real del driver en
+  PostgreSQL 17. Las pruebas offline y la composición SQL local no lo demuestran.
+- La prueba complementaria de creación transaccional del esquema desde cero
+  permanece separada y pendiente; el flujo principal conserva el esquema precreado.
+
+No se implementan Dockerfile, lockfile, bootstrap.sh, runner ni PowerShell. No se
+ejecuta Docker ni se abre conexión PostgreSQL; B3-B2 requiere autorización separada.
+
+## Correcciones de auditoría B3-B1b.2 — H1 a H7
+
+### H1: política ejecutable, inmutable y limitada a una ejecución
+
+`contracts.VERIFICATION_SUBSTEPS` es una tabla MappingProxyType total y explícita,
+con frozensets de permisos. No se calcula con un wildcard de MigrationOperation.
+La fábrica crea un contexto privado congelado ligado a verificación, manifiesto,
+conexión, settings y target. El punto común `_migrate()` comprueba ese contexto y
+la política ANTES del coordinador. No hay contexto al invocar el helper directamente.
+
+| VerificationOperation | Subpasos Alembic permitidos exactamente |
+| --- | --- |
+| CYCLE, READ_ONLY_ISOLATION, AUTOGENERATION_DIVERGENCE | CURRENT, DOWNGRADE, UPGRADE, CHECK |
+| CATALOG, CONSTRAINTS, TYPES_COLLATION, DOWNGRADE_ROLLBACK | CURRENT, DOWNGRADE, UPGRADE |
+| UPGRADE_ROLLBACK | CURRENT, UPGRADE |
+| UPGRADE_ROLLBACK_AUDIT, DOWNGRADE_ROLLBACK_AUDIT | CURRENT |
+| MARKER_VALID, MARKER_INVALID, MARKER_ABSENT, MARKER_OWNER | CURRENT |
+| COLUMN_INSERT, COLUMN_UPDATE, COLUMN_REFERENCES, MAINTAIN, PUBLIC_COLUMN_UPDATE, INHERITED_COLUMN_UPDATE, MEMBERSHIP | CURRENT |
+
+El manifiesto sigue autorizando el grupo; no debe enumerar cada subpaso. La tabla
+es su contrato ejecutable. Un subpaso fuera del conjunto, conexión/settings distintos
+o target no permitido invalida el grupo aunque el handler capture el error. Solo
+MARKER_INVALID admite variar el nonce del target sin cambiar su identidad pública,
+para probar el rechazo esperado. No puede cambiar host/base/usuario/propietario.
+
+El contexto se valida contra vencimiento y se retira mediante ContextVar.reset
+en finally, también con errores/KeyboardInterrupt. No puede elevar su operación
+por asignación ordinaria. No se añaden callbacks o rutas de conexión. El coordinador
+B3-B1a conserva sus comprobaciones y no se modifica. Como antes, la privacidad
+Python no es protección frente a código hostil ejecutándose en el mismo proceso.
+
+### H2: una divergencia realmente comparada por la configuración actual
+
+AUTOGENERATION_DIVERGENCE es un grupo cerrado que reconstruye Identity mediante el
+coordinador y confirma datos sintéticos. Primero exige CHECK limpio. Cambia solo
+`identity.users.display_name` mediante DROP NOT NULL, confirmado en una transacción
+de preparación; esta diferencia de nullable sí entra en la autogeneración estándar.
+No altera ORM, revisión histórica, CHECK constraints ni defaults.
+
+El CHECK divergente debe alcanzar `migration_scope.validate_operations` y rechazar
+el AlterColumnOp específico de users.display_name, con existing_nullable=True y
+modify_nullable=False. Se comprueban tipo/mensaje del error, procedencia del frame
+del validador y contenido de la operación generada (incluido ModifyTableOps).
+Un ValueError genérico con igual texto, una diferencia en otra columna, error SQL,
+fallo de conexión o de acreditación no cuentan como detección satisfactoria.
+
+En finally se intenta SET NOT NULL, luego CHECK limpio y comparación de catálogo,
+versión, cantidades/huellas y señuelos con el estado previo. Si no se detecta la
+diferencia, la restauración falla o quedan cambios, no hay PASSED. Ante conexión
+rota no se promete reparación física: se informa fallo y el ciclo futuro debe
+considerar el fixture fallido y limpiar sus recursos aprobados. El grupo completo
+incluye DDL/DML de prueba; no es una operación read-only.
+
+La ruta exacta de autogeneración se prepara para Alembic 1.20.1. Las pruebas offline
+ejercitan el validador real con operaciones sintéticas, no reflexión PostgreSQL.
+B3-B2 deberá confirmar la forma generada por catálogo y el rechazo específico.
+
+### H3: CURRENT/CHECK medidos sobre datos confirmados
+
+READ_ONLY_ISOLATION conserva su preparación CURRENT/DOWNGRADE/UPGRADE contractual.
+Después inserta y confirma un usuario y ADMIN/EVENT_OWNER/CUSTOMER antes de tomar
+la instantánea. Para CURRENT y CHECK compara catálogo, restricciones, tabla/fila
+de versión, cantidad de usuarios/roles y huellas de contenido, además de events/sales.
+Solo esos dos subpasos se evalúan como no modificadores; el grupo incluye preparación
+destructiva y escritura sintética en la base descartable. No hay residuos fuera de ella.
+
+Las huellas se calculan bajo SET LOCAL TIME ZONE UTC para que TIMESTAMPTZ se
+serialice estable entre conexiones. No se cambia la configuración persistente.
+
+### H4: expectativa privada y auditoría posterior desde otra conexión
+
+Cada caso que induce fallos captura previamente RollbackSnapshot: hashes SHA256
+de tablas/relaciones, columnas, restricciones, esquema/ACL, versión, huellas de
+usuarios/roles y catálogo de señuelos, más las cantidades correspondientes. No
+contiene filas, consultas, contraseñas o nonce. La ausencia de versión se distingue
+de una tabla existente vacía. Tras cada fallo se compara todo el snapshot y se
+exige no tener transacción abierta.
+
+Solo si el caso completa todas las aserciones y close/dispose terminan sin error,
+la fábrica publica una expectativa privada en memoria. Está ligada al run,
+correlación, código, daemon, imágenes, recursos, destino y familia de rollback;
+vence como el manifiesto. Un rerun fallido invalida la expectativa anterior.
+
+La auditoría requiere esa expectativa y la consume una sola vez. Debe usar otro
+objeto Connection y otro backend_pid Psycopg; confirma identidad con el coordinador
+y compara todas las huellas/cantidades contra la expectativa. Cualquier diferencia,
+origen ausente/fallido, contexto cambiado, reutilización o handler que no compare
+impide PASSED. No basta contar filas ni ejecutar la auditoría sola.
+
+La expectativa retiene solo hashes, cantidades, PID y una referencia débil a la
+conexión de origen, nunca un Engine/Connection fuerte ni credenciales. No forma
+parte de RunEvidence ni es serializable por sus APIs. Hay límite de 32 expectativas
+y eliminación de vencidas. La pareja fallo/auditoría debe ejecutarse en orden,
+en el mismo proceso del runner y sin operaciones intercaladas, aunque cada llamada
+abra y cierre otra conexión NullPool. No se transfiere esa expectativa por JSON.
+
+### H5: criterios obligatorios del futuro ejecutor administrativo
+
+No se implementa el ejecutor. Antes de autorizarlo, sus pruebas con dobles deberán
+demostrar agrupación por fase y B3-B2 deberá verificarla efectivamente:
+
+1. Todos los pasos ROLES en una única conexión de clúster y una única transacción.
+   SET LOCAL password_encryption y ALTER ROLE PASSWORD deben quedar dentro de ella,
+   sin commit/cambio de conexión entre ambos. autocommit=False por sentencia no basta.
+2. Confirmar o revertir ROLES antes de CREATE DATABASE; este último solo con autocommit
+   y fuera de toda transacción activa. No extrapolar esta excepción al migrador.
+3. Cambio de ámbito explícito: abrir la conexión a la nueva base y verificar endpoint,
+   PostgreSQL 17, current_database y administrador antes de las fases de destino.
+4. No pasar contraseña/conexión administrativa al runner migrador. Setup desconectado
+   antes de migraciones, con logging y parámetros controlados antes de secretos.
+5. Fallo parcial implica rollback donde corresponda, close/dispose y limpieza del
+   inventario de recursos propios. No continuar etapas, registrar éxito o reutilizar
+   un fixture parcialmente preparado. Las trazas de fase/identidad de transacción
+   no contendrán SQL materializado, bindings, credenciales ni variables locales.
+
+### H6: criterios verificables de exclusividad y orden
+
+El lock protege la fábrica local, no todos los clientes del servidor. Los snapshots
+usan varias transacciones y no se presentan como una instantánea MVCC única frente
+a escritores concurrentes. Debe cumplirse durante preparación de datos, medición,
+fallos inducidos y auditoría: ningún otro escritor y ningún cliente fuera de los
+recursos aprobados. No se intercalan otras pruebas/migraciones entre una pareja.
+
+B3-B2 deberá acreditar IDs/red/miembros exactos, ausencia de puertos o redes ajenas,
+revisar las sesiones efectivas de la base mediante el control autorizado y registrar
+que solo participan los clientes previstos (incluidos observadores read-only si se
+autorizaran). Sesiones/escritores inesperados o un orden no respetado invalidan la
+ejecución. El runner debe ser aislado y serial; la ausencia de interferencia no se
+infiere solamente porque un snapshot haya coincidido o un objeto Python la declare.
+
+### H7: límites de CHECK y cobertura complementaria
+
+CHECK compara únicamente lo habilitado por Alembic y los filtros. No demuestra
+equivalencia exhaustiva del catálogo: compare_server_default=False y el plugin
+opt-in de CHECK constraints de Alembic 1.20.1 no está habilitado automáticamente.
+Las consultas específicas de catálogo y las pruebas DML son complementarias.
+No se atribuye a autogeneración sensibilidad a categorías que no compara.
+
+Criterios B3-B2: CHECK limpio después del upgrade; nullable divergente detectado
+por la ruta específica anterior; CHECK limpio y estado idéntico tras restaurar;
+constraints/collation/tipos verificados por catálogo y DML; sin modificaciones
+persistentes durante CURRENT/CHECK sobre filas existentes. Alembic online 1.20.1
+conserva la tabla de versión vacía tras downgrade base; no se relajan las aserciones
+para aceptar su desaparición. Rollback de un upgrade fresco debe revertir también
+la creación de esa tabla. Todo esto sigue pendiente de PostgreSQL real.

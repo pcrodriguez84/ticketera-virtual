@@ -4,6 +4,8 @@ import json
 from urllib.parse import quote, quote_plus
 
 from integration.contracts import (
+    CaseStatus,
+    CheckName,
     ContractError,
     MigratorSecrets,
     RunEvidence,
@@ -33,6 +35,11 @@ def _without_secrets(payload: bytes, secrets: MigratorSecrets):
 def serialize_evidence(evidence: RunEvidence, secrets: MigratorSecrets) -> bytes:
     try:
         evidence = revalidate_model(RunEvidence, evidence)
+        if any(
+            case.status is CaseStatus.PASSED and set(case.checks) != set(CheckName)
+            for case in evidence.cases
+        ):
+            raise ContractError()
         if evidence.run_id != secrets.run_id:
             raise ContractError()
         raw = evidence.model_dump_json(warnings="error").encode("utf-8")

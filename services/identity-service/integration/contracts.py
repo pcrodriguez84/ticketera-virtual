@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from ipaddress import IPv4Address, IPv4Network
+from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -29,6 +30,65 @@ Version = Annotated[
     StringConstraints(pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$", max_length=11),
 ]
 MAX_MANIFEST_BYTES = 8192
+
+
+class VerificationOperation(Enum):
+    CYCLE = "verify_cycle"
+    CATALOG = "verify_catalog"
+    CONSTRAINTS = "verify_constraints"
+    TYPES_COLLATION = "verify_types_collation"
+    READ_ONLY_ISOLATION = "verify_read_only_isolation"
+    AUTOGENERATION_DIVERGENCE = "verify_autogeneration_divergence"
+    UPGRADE_ROLLBACK = "verify_upgrade_rollback"
+    DOWNGRADE_ROLLBACK = "verify_downgrade_rollback"
+    UPGRADE_ROLLBACK_AUDIT = "verify_upgrade_rollback_audit"
+    DOWNGRADE_ROLLBACK_AUDIT = "verify_downgrade_rollback_audit"
+    MARKER_VALID = "verify_marker_valid"
+    MARKER_INVALID = "verify_marker_invalid"
+    MARKER_ABSENT = "verify_marker_absent"
+    MARKER_OWNER = "verify_marker_owner"
+    COLUMN_INSERT = "verify_column_insert"
+    COLUMN_UPDATE = "verify_column_update"
+    COLUMN_REFERENCES = "verify_column_references"
+    MAINTAIN = "verify_maintain"
+    PUBLIC_COLUMN_UPDATE = "verify_public_column_update"
+    INHERITED_COLUMN_UPDATE = "verify_inherited_column_update"
+    MEMBERSHIP = "verify_membership"
+
+
+# A group grants exactly this closed set, never all MigrationOperation values.
+_CURRENT_SUBSTEPS = frozenset({MigrationOperation.CURRENT})
+_REBUILD_SUBSTEPS = _CURRENT_SUBSTEPS | {
+    MigrationOperation.DOWNGRADE,
+    MigrationOperation.UPGRADE,
+}
+_CHECK_SUBSTEPS = _REBUILD_SUBSTEPS | {MigrationOperation.CHECK}
+_UPGRADE_SUBSTEPS = _CURRENT_SUBSTEPS | {MigrationOperation.UPGRADE}
+VERIFICATION_SUBSTEPS = MappingProxyType(
+    {
+        VerificationOperation.CYCLE: _CHECK_SUBSTEPS,
+        VerificationOperation.CATALOG: _REBUILD_SUBSTEPS,
+        VerificationOperation.CONSTRAINTS: _REBUILD_SUBSTEPS,
+        VerificationOperation.TYPES_COLLATION: _REBUILD_SUBSTEPS,
+        VerificationOperation.READ_ONLY_ISOLATION: _CHECK_SUBSTEPS,
+        VerificationOperation.AUTOGENERATION_DIVERGENCE: _CHECK_SUBSTEPS,
+        VerificationOperation.UPGRADE_ROLLBACK: _UPGRADE_SUBSTEPS,
+        VerificationOperation.DOWNGRADE_ROLLBACK: _REBUILD_SUBSTEPS,
+        VerificationOperation.UPGRADE_ROLLBACK_AUDIT: _CURRENT_SUBSTEPS,
+        VerificationOperation.DOWNGRADE_ROLLBACK_AUDIT: _CURRENT_SUBSTEPS,
+        VerificationOperation.MARKER_VALID: _CURRENT_SUBSTEPS,
+        VerificationOperation.MARKER_INVALID: _CURRENT_SUBSTEPS,
+        VerificationOperation.MARKER_ABSENT: _CURRENT_SUBSTEPS,
+        VerificationOperation.MARKER_OWNER: _CURRENT_SUBSTEPS,
+        VerificationOperation.COLUMN_INSERT: _CURRENT_SUBSTEPS,
+        VerificationOperation.COLUMN_UPDATE: _CURRENT_SUBSTEPS,
+        VerificationOperation.COLUMN_REFERENCES: _CURRENT_SUBSTEPS,
+        VerificationOperation.MAINTAIN: _CURRENT_SUBSTEPS,
+        VerificationOperation.PUBLIC_COLUMN_UPDATE: _CURRENT_SUBSTEPS,
+        VerificationOperation.INHERITED_COLUMN_UPDATE: _CURRENT_SUBSTEPS,
+        VerificationOperation.MEMBERSHIP: _CURRENT_SUBSTEPS,
+    }
+)
 
 
 class ContractError(ValueError):
@@ -110,7 +170,9 @@ class RunManifest(ClosedModel):
     expires_at: AwareDatetime
     destination: ExpectedDestination
     resources: ResourceSet
-    operations: tuple[MigrationOperation, ...] = Field(min_length=1, max_length=4)
+    operations: tuple[MigrationOperation | VerificationOperation, ...] = Field(
+        min_length=1, max_length=32
+    )
 
     _times = field_validator("issued_at", "expires_at")(_utc)
 
@@ -235,6 +297,9 @@ class ErrorCode(Enum):
     CONNECTION_FAILED = "connection_failed"
     DRIVER_MISMATCH = "driver_mismatch"
     MIGRATION_FAILED = "migration_failed"
+    VERIFICATION_FAILED = "verification_failed"
+    UNAUTHORIZED_SUBSTEP = "unauthorized_substep"
+    ROLLBACK_AUDIT_REJECTED = "rollback_audit_rejected"
     CLEANUP_FAILED = "cleanup_failed"
     INVALID_EVIDENCE = "invalid_evidence"
 
@@ -245,6 +310,27 @@ class CaseName(Enum):
     CURRENT = "current"
     CHECK = "check"
     PRECONNECTION = "preconnection"
+    CYCLE = "verify_cycle"
+    CATALOG = "verify_catalog"
+    CONSTRAINTS = "verify_constraints"
+    TYPES_COLLATION = "verify_types_collation"
+    READ_ONLY_ISOLATION = "verify_read_only_isolation"
+    AUTOGENERATION_DIVERGENCE = "verify_autogeneration_divergence"
+    UPGRADE_ROLLBACK = "verify_upgrade_rollback"
+    DOWNGRADE_ROLLBACK = "verify_downgrade_rollback"
+    UPGRADE_ROLLBACK_AUDIT = "verify_upgrade_rollback_audit"
+    DOWNGRADE_ROLLBACK_AUDIT = "verify_downgrade_rollback_audit"
+    MARKER_VALID = "verify_marker_valid"
+    MARKER_INVALID = "verify_marker_invalid"
+    MARKER_ABSENT = "verify_marker_absent"
+    MARKER_OWNER = "verify_marker_owner"
+    COLUMN_INSERT = "verify_column_insert"
+    COLUMN_UPDATE = "verify_column_update"
+    COLUMN_REFERENCES = "verify_column_references"
+    MAINTAIN = "verify_maintain"
+    PUBLIC_COLUMN_UPDATE = "verify_public_column_update"
+    INHERITED_COLUMN_UPDATE = "verify_inherited_column_update"
+    MEMBERSHIP = "verify_membership"
 
 
 class CaseStatus(Enum):
@@ -270,10 +356,155 @@ class CaseResult(ClosedModel):
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
+        if self.name.name not in {
+            "UPGRADE",
+            "DOWNGRADE",
+            "CURRENT",
+            "CHECK",
+            "PRECONNECTION",
+        }:
+            raise ValueError("Migration result required")
         if (self.status is CaseStatus.PASSED) != (self.code is ErrorCode.NONE) or len(
             set(self.checks)
         ) != len(self.checks):
             raise ValueError("Inconsistent result")
+        if self.status is CaseStatus.PASSED and (
+            self.name is CaseName.PRECONNECTION or set(self.checks) != set(CheckName)
+        ):
+            raise ValueError("Completed execution checks required")
+        return self
+
+
+class VerificationAssertion(Enum):
+    VERSIONED = "versioned"
+    IDEMPOTENT = "idempotent"
+    SCHEMA_PRESERVED = "schema_preserved"
+    FOREIGN_ISOLATION = "foreign_isolation"
+    CATALOG = "catalog"
+    NO_CASCADE = "no_cascade"
+    PK = "primary_keys"
+    FK = "foreign_keys"
+    UNIQUE = "unique"
+    CHECK = "checks"
+    NOT_NULL = "not_null"
+    UUID = "uuid"
+    TIMESTAMPTZ = "timestamptz"
+    COLLATION = "collation_c"
+    UNICODE = "unicode"
+    CASE_SENSITIVE = "case_sensitive"
+    READ_ONLY = "read_only"
+    NO_DIFF = "no_diff"
+    ATOMIC_UPGRADE = "atomic_upgrade"
+    ATOMIC_DOWNGRADE = "atomic_downgrade"
+    VERSION_ROLLBACK = "version_rollback"
+    MARKER_ACCEPTED = "marker_accepted"
+    MARKER_REJECTED = "marker_rejected"
+    EXCESSIVE_ACL = "excessive_acl"
+    COORDINATOR_REJECTED = "coordinator_rejected"
+    EMPTY_BASE = "empty_base"
+    COMMITTED_VERSION_DATA = "committed_version_data"
+    DIVERGENCE_DETECTED = "divergence_detected"
+    RESTORED = "restored"
+    ROLLBACK_STATE_MATCH = "rollback_state_match"
+    FRESH_CONNECTION = "fresh_connection"
+
+
+def required_assertions(
+    operation: VerificationOperation,
+) -> tuple[VerificationAssertion, ...]:
+    if type(operation) is not VerificationOperation:
+        raise ValueError("Verification operation required")
+    a = VerificationAssertion
+    groups = {
+        VerificationOperation.CYCLE: (
+            a.VERSIONED,
+            a.IDEMPOTENT,
+            a.SCHEMA_PRESERVED,
+            a.FOREIGN_ISOLATION,
+        ),
+        VerificationOperation.CATALOG: (a.CATALOG, a.NO_CASCADE),
+        VerificationOperation.CONSTRAINTS: (
+            a.PK,
+            a.FK,
+            a.UNIQUE,
+            a.CHECK,
+            a.NOT_NULL,
+            a.NO_CASCADE,
+        ),
+        VerificationOperation.TYPES_COLLATION: (
+            a.UUID,
+            a.TIMESTAMPTZ,
+            a.COLLATION,
+            a.UNICODE,
+            a.CASE_SENSITIVE,
+        ),
+        VerificationOperation.READ_ONLY_ISOLATION: (
+            a.READ_ONLY,
+            a.FOREIGN_ISOLATION,
+            a.NO_DIFF,
+        ),
+        VerificationOperation.AUTOGENERATION_DIVERGENCE: (
+            a.DIVERGENCE_DETECTED,
+            a.RESTORED,
+            a.NO_DIFF,
+            a.FOREIGN_ISOLATION,
+        ),
+        VerificationOperation.UPGRADE_ROLLBACK: (a.ATOMIC_UPGRADE, a.VERSION_ROLLBACK),
+        VerificationOperation.DOWNGRADE_ROLLBACK: (
+            a.ATOMIC_DOWNGRADE,
+            a.VERSION_ROLLBACK,
+        ),
+        VerificationOperation.UPGRADE_ROLLBACK_AUDIT: (
+            a.EMPTY_BASE,
+            a.SCHEMA_PRESERVED,
+            a.CATALOG,
+            a.ROLLBACK_STATE_MATCH,
+            a.FRESH_CONNECTION,
+            a.FOREIGN_ISOLATION,
+        ),
+        VerificationOperation.DOWNGRADE_ROLLBACK_AUDIT: (
+            a.COMMITTED_VERSION_DATA,
+            a.VERSIONED,
+            a.CATALOG,
+            a.ROLLBACK_STATE_MATCH,
+            a.FRESH_CONNECTION,
+            a.FOREIGN_ISOLATION,
+        ),
+        VerificationOperation.MARKER_VALID: (a.MARKER_ACCEPTED,),
+    }
+    if operation in (
+        VerificationOperation.MARKER_INVALID,
+        VerificationOperation.MARKER_ABSENT,
+        VerificationOperation.MARKER_OWNER,
+    ):
+        return (a.MARKER_REJECTED,)
+    return groups.get(operation, (a.EXCESSIVE_ACL, a.COORDINATOR_REJECTED))
+
+
+class VerificationResult(ClosedModel):
+    name: CaseName
+    status: CaseStatus
+    code: ErrorCode
+    duration_ms: int = Field(ge=0, le=600000)
+    checks: tuple[CheckName, ...] = Field(max_length=5)
+    assertions: tuple[VerificationAssertion, ...] = Field(max_length=8)
+
+    @model_validator(mode="after")
+    def completed(self) -> Self:
+        operation = VerificationOperation(self.name.value)
+        if (
+            (self.status is CaseStatus.PASSED) != (self.code is ErrorCode.NONE)
+            or len(set(self.checks)) != len(self.checks)
+            or len(set(self.assertions)) != len(self.assertions)
+        ):
+            raise ValueError("Inconsistent verification result")
+        if self.status is CaseStatus.PASSED and (
+            set(self.checks) != set(CheckName)
+            or self.assertions != required_assertions(operation)
+        ):
+            raise ValueError("Complete executed assertions required")
+        if self.status is CaseStatus.BLOCKED and (self.assertions or self.checks):
+            raise ValueError("Blocked case cannot claim execution")
         return self
 
 
@@ -291,6 +522,22 @@ class RuntimeVersions(ClosedModel):
         return value
 
 
+class RollbackSnapshot(ClosedModel):
+    """Private comparison material, not a wire/evidence result; no rows or SQL."""
+
+    tables_sha256: DockerId
+    relations_sha256: DockerId
+    columns_sha256: DockerId
+    constraints_sha256: DockerId
+    namespaces_sha256: DockerId
+    version_sha256: DockerId
+    users_sha256: DockerId
+    roles_sha256: DockerId
+    foreign_sha256: DockerId
+    users_count: int | None = Field(ge=0)
+    roles_count: int | None = Field(ge=0)
+
+
 class RunEvidence(ClosedModel):
     schema_version: Literal["identity-b3b-evidence-v1"]
     run_id: RunId
@@ -300,7 +547,9 @@ class RunEvidence(ClosedModel):
     runner_id: DockerId
     network_id: DockerId
     versions: RuntimeVersions
-    cases: tuple[CaseResult, ...] = Field(min_length=1, max_length=5)
+    cases: tuple[CaseResult | VerificationResult, ...] = Field(
+        min_length=1, max_length=32
+    )
 
     @model_validator(mode="after")
     def distinct(self) -> Self:

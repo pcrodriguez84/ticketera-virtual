@@ -8,11 +8,13 @@ Until then accredit_run always fails; positive paths are exercised ONLY by doubl
 import logging
 import os
 import sys
-from dataclasses import dataclass
-from datetime import timedelta
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from time import monotonic
-from weakref import WeakKeyDictionary
+from weakref import ReferenceType, WeakKeyDictionary, ref
 
 import sqlalchemy as sa
 from pydantic import SecretStr
@@ -26,6 +28,7 @@ from app.infrastructure.db.migration_config import (
     reject_libpq_environment,
 )
 from integration.contracts import (
+    VERIFICATION_SUBSTEPS,
     CaseName,
     CaseResult,
     CaseStatus,
@@ -34,7 +37,10 @@ from integration.contracts import (
     ErrorCode,
     MigratorSecrets,
     ResourceObservation,
+    RollbackSnapshot,
     RunManifest,
+    VerificationOperation,
+    VerificationResult,
     parse_manifest,
     revalidate_model,
     utc_now,
@@ -63,6 +69,157 @@ class _Accreditation:
 
 
 _accredited: WeakKeyDictionary[_Accreditation, RunManifest] = WeakKeyDictionary()
+_execution_lock = Lock()
+
+
+@dataclass(frozen=True, repr=False)
+class _RollbackExpectation:
+    snapshot: RollbackSnapshot
+    origin: ReferenceType
+    backend_pid: int
+    expires_at: datetime
+
+
+@dataclass(repr=False)
+class _VerificationProgress:
+    denied: bool = False
+    pending: RollbackSnapshot | None = None
+    audit_verified: bool = False
+
+
+@dataclass(frozen=True, repr=False)
+class _VerificationScope:
+    operation: VerificationOperation
+    connection: object
+    settings: MigrationSettings
+    target: MigrationTarget
+    manifest: RunManifest
+    expectation: _RollbackExpectation | None
+    progress: _VerificationProgress = field(default_factory=_VerificationProgress)
+
+
+_active_verification: ContextVar[_VerificationScope | None] = ContextVar(
+    "identity_integration_verification", default=None
+)
+_rollback_expectations: dict[tuple, _RollbackExpectation] = {}
+_ROLLBACK_AUDITS = {
+    VerificationOperation.UPGRADE_ROLLBACK_AUDIT: (
+        VerificationOperation.UPGRADE_ROLLBACK
+    ),
+    VerificationOperation.DOWNGRADE_ROLLBACK_AUDIT: (
+        VerificationOperation.DOWNGRADE_ROLLBACK
+    ),
+}
+
+
+def _rollback_key(manifest, operation):
+    r, d = manifest.resources, manifest.destination
+    return (
+        manifest.run_id,
+        manifest.correlation_id,
+        manifest.source_sha256,
+        manifest.daemon_sha256,
+        r.postgres_id,
+        r.runner_id,
+        r.network_id,
+        r.postgres_image,
+        r.runner_image,
+        d.host,
+        d.port,
+        d.database,
+        d.username,
+        d.fixture_owner,
+        operation,
+    )
+
+
+def _prepare_rollback(manifest, operation):
+    for key, expectation in tuple(_rollback_expectations.items()):
+        if utc_now() >= expectation.expires_at:
+            del _rollback_expectations[key]
+    if operation in _ROLLBACK_AUDITS.values():
+        # A failed rerun must never leave an earlier successful receipt usable.
+        _rollback_expectations.pop(_rollback_key(manifest, operation), None)
+    if operation in _ROLLBACK_AUDITS:
+        expectation = _rollback_expectations.pop(
+            _rollback_key(manifest, _ROLLBACK_AUDITS[operation]), None
+        )
+        if expectation is None:
+            raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+        return expectation
+    return None
+
+
+def _scope():
+    scope = _active_verification.get()
+    if type(scope) is not _VerificationScope:
+        raise IntegrationError(ErrorCode.UNTRUSTED_CONTEXT)
+    if utc_now() >= scope.manifest.expires_at:
+        scope.progress.denied = True
+        raise IntegrationError(ErrorCode.UNTRUSTED_CONTEXT)
+    return scope
+
+
+def _target_identity(target):
+    return (
+        target.host,
+        target.port,
+        target.database,
+        target.username,
+        target.fixture_owner,
+        target.run_id,
+    )
+
+
+def _authorize_substep(connection, settings, target, operation):
+    scope = _scope()
+    if type(target) is not MigrationTarget:
+        scope.progress.denied = True
+        raise IntegrationError(ErrorCode.UNAUTHORIZED_SUBSTEP)
+    permitted_target = target is scope.target or (
+        scope.operation is VerificationOperation.MARKER_INVALID
+        and _target_identity(target) == _target_identity(scope.target)
+    )
+    if (
+        connection is not scope.connection
+        or settings is not scope.settings
+        or not permitted_target
+        or type(operation) is not migration_online.MigrationOperation
+        or operation not in VERIFICATION_SUBSTEPS[scope.operation]
+    ):
+        scope.progress.denied = True
+        raise IntegrationError(ErrorCode.UNAUTHORIZED_SUBSTEP)
+
+
+def _stage_rollback_snapshot(snapshot):
+    scope = _scope()
+    if (
+        scope.operation not in _ROLLBACK_AUDITS.values()
+        or scope.progress.pending is not None
+    ):
+        raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+    scope.progress.pending = revalidate_model(RollbackSnapshot, snapshot)
+
+
+def _verify_rollback_snapshot(snapshot):
+    scope = _scope()
+    expectation = scope.expectation
+    if (
+        scope.operation not in _ROLLBACK_AUDITS
+        or expectation is None
+        or expectation.origin() is scope.connection
+        or _rollback_backend_pid(scope.connection) == expectation.backend_pid
+        or revalidate_model(RollbackSnapshot, snapshot) != expectation.snapshot
+    ):
+        raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+    scope.progress.audit_verified = True
+
+
+def _rollback_backend_pid(connection):
+    pid = connection.connection.dbapi_connection.info.backend_pid
+    if type(pid) is not int or pid <= 0:
+        raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+    return pid
 
 
 def _inspect_created_resources(manifest: RunManifest) -> ResourceObservation:
@@ -210,15 +367,57 @@ def _driver_identity(connection, target):
         raise IntegrationError(ErrorCode.DRIVER_MISMATCH)
 
 
-def execute_migration(
-    capability, secrets: MigratorSecrets, operation: migration_online.MigrationOperation
-) -> CaseResult:
-    """Consume one accredited context; never expose a Connection to the caller."""
+def _verification(connection, settings, target, operation):
+    # Static dispatch only. These modules define fixed SQL assertions, not a
+    # registry of caller-provided callbacks or statements.
+    from integration import (
+        test_migration_transactions,
+        test_migrations_postgres,
+        test_postgres_constraints,
+        test_postgres_privileges,
+    )
+
+    if operation in (
+        VerificationOperation.UPGRADE_ROLLBACK,
+        VerificationOperation.DOWNGRADE_ROLLBACK,
+        VerificationOperation.UPGRADE_ROLLBACK_AUDIT,
+        VerificationOperation.DOWNGRADE_ROLLBACK_AUDIT,
+    ):
+        return test_migration_transactions._run(connection, settings, target, operation)
+    if operation in (
+        VerificationOperation.CONSTRAINTS,
+        VerificationOperation.TYPES_COLLATION,
+    ):
+        return test_postgres_constraints._run(connection, settings, target, operation)
+    if operation in (
+        VerificationOperation.CYCLE,
+        VerificationOperation.CATALOG,
+        VerificationOperation.READ_ONLY_ISOLATION,
+        VerificationOperation.AUTOGENERATION_DIVERGENCE,
+    ):
+        return test_migrations_postgres._run(connection, settings, target, operation)
+    return test_postgres_privileges._run(connection, settings, target, operation)
+
+
+def _execute(capability, secrets, operation):
+    if not _execution_lock.acquire(blocking=False):
+        raise IntegrationError(ErrorCode.UNSAFE_ENVIRONMENT)
+    try:
+        return _execute_locked(capability, secrets, operation)
+    finally:
+        _execution_lock.release()
+
+
+def _execute_locked(capability, secrets, operation):
+    """Single lifecycle for both closed operation families; no public Connection."""
     engine = connection = None
     code = None
     stage = ErrorCode.INVALID_CONTRACT
     cleanup_failed = False
     started = monotonic()
+    assertions = None
+    scope = None
+    pending_pid = None
     try:
         if type(capability) is not _Accreditation or capability not in _accredited:
             raise IntegrationError(ErrorCode.UNTRUSTED_CONTEXT)
@@ -228,10 +427,12 @@ def execute_migration(
             manifest.model_dump_json(warnings="error").encode("utf-8")
         )
         if (
-            type(operation) is not migration_online.MigrationOperation
+            type(operation)
+            not in (migration_online.MigrationOperation, VerificationOperation)
             or operation not in manifest.operations
         ):
             raise ContractError()
+        expectation = _prepare_rollback(manifest, operation)
         _check_observation(manifest)
         stage = ErrorCode.UNSAFE_ENVIRONMENT
         _client_environment()
@@ -251,8 +452,28 @@ def execute_migration(
         )
         connection = engine.connect()
         _driver_identity(connection, target)
-        stage = ErrorCode.MIGRATION_FAILED
-        migration_online.run_migration(connection, settings, target, operation)
+        if type(operation) is migration_online.MigrationOperation:
+            stage = ErrorCode.MIGRATION_FAILED
+            migration_online.run_migration(connection, settings, target, operation)
+        else:
+            stage = ErrorCode.VERIFICATION_FAILED
+            scope = _VerificationScope(
+                operation, connection, settings, target, manifest, expectation
+            )
+            token = _active_verification.set(scope)
+            try:
+                assertions = _verification(connection, settings, target, operation)
+                _scope()
+                if scope.progress.denied:
+                    raise IntegrationError(ErrorCode.UNAUTHORIZED_SUBSTEP)
+                if operation in _ROLLBACK_AUDITS and not scope.progress.audit_verified:
+                    raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+                if operation in _ROLLBACK_AUDITS.values():
+                    if scope.progress.pending is None:
+                        raise IntegrationError(ErrorCode.ROLLBACK_AUDIT_REJECTED)
+                    pending_pid = _rollback_backend_pid(connection)
+            finally:
+                _active_verification.reset(token)
     except IntegrationError as error:
         code = error.code
     except ContractError:
@@ -260,25 +481,65 @@ def execute_migration(
     except Exception:
         code = stage
     finally:
-        if connection is not None:
-            try:
-                connection.close()
-            except Exception:
-                cleanup_failed = True
-        if engine is not None:
-            try:
-                engine.dispose()
-            except Exception:
-                cleanup_failed = True
+        try:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    cleanup_failed = True
+        finally:
+            if engine is not None:
+                try:
+                    engine.dispose()
+                except Exception:
+                    cleanup_failed = True
     if cleanup_failed:
         raise IntegrationError(ErrorCode.CLEANUP_FAILED)
     if code is not None:
         # Outside except: no raw exception, DSN, parameters or orig retained.
         raise IntegrationError(code)
-    return CaseResult(
-        name=CaseName[operation.name],
-        status=CaseStatus.PASSED,
-        code=ErrorCode.NONE,
-        duration_ms=min(int((monotonic() - started) * 1000), 600000),
-        checks=tuple(CheckName),
-    )
+    try:
+        fields = {
+            "name": CaseName[operation.name],
+            "status": CaseStatus.PASSED,
+            "code": ErrorCode.NONE,
+            "duration_ms": min(int((monotonic() - started) * 1000), 600000),
+            "checks": tuple(CheckName),
+        }
+        if type(operation) is VerificationOperation:
+            result = VerificationResult(**fields, assertions=assertions)
+            if operation in _ROLLBACK_AUDITS.values():
+                if (
+                    utc_now() >= manifest.expires_at
+                    or len(_rollback_expectations) >= 32
+                ):
+                    raise ContractError()
+                _rollback_expectations[_rollback_key(manifest, operation)] = (
+                    _RollbackExpectation(
+                        scope.progress.pending,
+                        ref(connection),
+                        pending_pid,
+                        manifest.expires_at,
+                    )
+                )
+            return result
+        return CaseResult(**fields)
+    except Exception:
+        pass
+    raise IntegrationError(ErrorCode.VERIFICATION_FAILED)
+
+
+def execute_migration(
+    capability, secrets: MigratorSecrets, operation: migration_online.MigrationOperation
+) -> CaseResult:
+    if type(operation) is not migration_online.MigrationOperation:
+        raise IntegrationError(ErrorCode.INVALID_CONTRACT)
+    return _execute(capability, secrets, operation)
+
+
+def execute_verification(
+    capability, secrets: MigratorSecrets, operation: VerificationOperation
+) -> VerificationResult:
+    if type(operation) is not VerificationOperation:
+        raise IntegrationError(ErrorCode.INVALID_CONTRACT)
+    return _execute(capability, secrets, operation)
