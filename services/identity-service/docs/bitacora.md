@@ -1,5 +1,102 @@
 # Bitácora local — Identity Service
 
+## 2026-11-26 — Retiro B3-B1b.4 y BUILD único B4: persistencia y registro
+
+### Autorización y retiro verificado
+
+- Se ratifica Compose + pytest como mecanismo principal, sin PowerShell ni broker
+  Windows obligatorios. Se autoriza retirar exclusivamente B3-B1b.4 no versionado
+  y avanzar en un BUILD coherente de repositorios, transacciones, registro y API.
+- Rama/HEAD confirmados: feature/identity-service,
+  `40046fbc5332f57074320319e109e843ee55c258`. Asistencia OpenCode
+  (`openai/gpt-6.1-sol`); sin commit ni instalación de dependencias.
+- Antes de descartar se comparó mediante Git el conjunto EXACTO de trece rutas:
+  diez archivos integration/powershell/, test_integration_provisioner.py y dos docs.
+  Índice vacío y ausencia de cambios ajenos confirmados.
+- Se borraron solo los once archivos nuevos y sus dos caches binarios identificados;
+  se restauraron únicamente migrations.md y bitacora.md al HEAD mediante rutas
+  explícitas. Los directorios vacíos específicos se retiraron con rmdir.
+  Resultado intermedio: árbol Git limpio. No se usaron reset --hard, clean -fd ni
+  eliminaciones globales. B3-B1b.3 y todos los commits anteriores se conservan.
+- La decisión y el camino mínimo Compose separado + pytest quedan en development.md,
+  README y migrations.md; las modificaciones actuales de docs son nuevas, no restos
+  del provisionador retirado. Compose raíz, devcontainer y otros servicios intactos.
+
+### Contratos y alcance funcional
+
+- Se revisaron Identity OpenAPI, OpenSpec authentication/design/tasks, dominio B1,
+  modelos B2 y migraciones/configuración B3. El responsable amplía el alcance de
+  este B4 a registro seguro y API; no se interpreta como autorización de login/JWT.
+- Se implementa exclusivamente POST /v1/auth/register: email/password/displayName,
+  normalización B1, CUSTOMER, UUID/UTC, 201 User, 409 y 422 ErrorResponse. Se prohíben
+  extras/roles/id; no se cambian YAML/OpenSpec ni se inventan rutas. Código local de
+  conflicto EMAIL_ALREADY_REGISTERED dentro del campo code contractual libre.
+- Puertos aplicación para repositorio y UoW; búsqueda por UUID/email y alta con roles.
+  Adapter SQLAlchemy de las tablas B2 existentes, carga explícita de roles y salida
+  de dominio sin hashes ni ORM. Se revalida conjunto de roles antes de guardar.
+- Una sesión/transacción y commit explícito conjunto; rollback/cierre ante errores,
+  omisión de commit o interrupción. Repositorio no reutilizable tras terminar.
+  Solo IntegrityError 23505 de uq_users_email en identity.users es duplicado de email;
+  otras restricciones/fallos no se convierten en 409. Sin SELECT previo de unicidad.
+- Database de aplicación lazy, URL SecretStr IDENTITY_SERVICE_DATABASE_URL explícita,
+  sin fallback, query overrides o PG* heredado; echo apagado, parámetros ocultos,
+  logging SQL/driver controlado y dispose en lifespan. Import/health no conectan
+  ni migran. No create_all, DDL automático ni conexiones compartidas para tests.
+- No hay bibliotecas Argon2/bcrypt/pwdlib/passlib instaladas. Para completar el hash
+  seguro sin instalaciones se implementa PBKDF2-HMAC-SHA256 de Python/OpenSSL:
+  600.000 iteraciones, salt CSPRNG 16 bytes, digest 32 bytes y formato identificable.
+  Parser de hash acotado y comparación hmac.compare_digest. No se cambia contraseña
+  por trim/truncamiento ni se añade complejidad no acordada. Decisión local de este
+  BUILD para revisión integral, no algoritmo supuestamente aprobado en OpenSpec.
+- DB no configurada/fallida conserva 500 técnico de A, sin nuevo estado contractual.
+  Commit de resultado incierto y fallo de cierre después de commit no se presentan
+  como rollback confirmado ni se reintentan automáticamente. Logs del servidor y
+  desempeño del hash deberán validarse antes de uso real.
+
+### Pruebas e integración
+
+- Unitarias/API con puertos y transacciones dobles, SQL compilado PostgreSQL y
+  hashing real. Se mantienen errores/correlación/logging A; se actualiza solo la
+  expectativa de rutas de su test OpenAPI para incluir el registro.
+- Cinco casos PostgreSQL preparados en persistence_cases.py: round-trip de roles/
+  UUID/email, fallo de rol con rollback observado desde nueva unidad, hash almacenado
+  y unicidad, concurrencia y API con almacenamiento real. Fixture explícitamente
+  bloqueado, sin URL/flag habilitador. Colección/importación comprobadas en hijo con
+  Engine/Psycopg/socket interceptados; intento de ejecución produce B4 PostgreSQL
+  BLOCKED. No se alteran ni amplían silenciosamente los 19 nodos B3.
+- El Compose raíz tiene PostgreSQL persistente y no sirve para tests destructivos.
+  Se inspeccionó Compose Event como referencia, sin modificar/reutilizar sus
+  volúmenes/redes compartidas. Se propone Compose propio efímero con tmpfs/red
+  interna/no puertos y fixture pytest revisado, sin implementarlo en esta pasada.
+  Adaptación de procedencia/contexto pendiente explícita, no bypass del inspector.
+
+### Validación final
+
+Desde services/identity-service/, con el venv existente:
+
+| Comando/control | Resultado |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/test_registration.py tests/infrastructure/test_passwords.py tests/infrastructure/test_user_repository.py` | **78 passed, 1 warning**, 77.99 s |
+| `.venv/bin/python -m pytest` | **749 passed, 1 warning**, 227.75 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **69 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Se conservan las 671 pruebas de B3-B1b.3 y se agregan 78. No hay skips PowerShell:
+ese trabajo fue retirado. Solo persiste el warning histórico Starlette/HTTPX.
+Los primeros checks corrigieron formato/imports y dos lambdas de test que capturaban
+una variable de bucle, antes de las corridas finales. No hubo fallos funcionales en
+las corridas focalizadas/final. No se ejecutó PostgreSQL, Docker, instalación o descarga.
+
+Alcance del BUILD: 22 archivos (15 nuevos y 7 modificados), todos dentro del servicio.
+Modelos B2, dominio B1, migraciones históricas, coordinador/acreditadores B3, contratos
+compartidos/OpenSpec, Compose raíz, devcontainer y otros microservicios intactos.
+
+Se detiene para una revisión integral del BUILD, sin commit, push, merge o cambio
+de rama. Persistencia/rollback/concurrencia y matriz B3 reales quedan pendientes
+de la infraestructura Docker disponible y del fixture descartable revisado.
+
 ## 2026-11-26 — B3-B1b.3: pasada final y cierre autorizado
 
 El responsable aprobó el BUILD general y autorizó una única pasada de ajustes,

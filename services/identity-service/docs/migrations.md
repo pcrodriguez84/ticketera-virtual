@@ -1,5 +1,26 @@
 # Migraciones Identity — coordinación y preparación offline B3
 
+## Decisión vigente — Compose + pytest y continuidad B4
+
+Compose + pytest es el mecanismo principal ratificado; PowerShell y broker Windows
+no son requisitos. B3-B1b.4 no se versionó y se retiraron exclusivamente sus trece
+archivos/cambios pendientes tras verificar que no existía trabajo ajeno. Se conserva
+íntegro B3-B1b.3 en `40046fbc5332f57074320319e109e843ee55c258`.
+
+El camino mínimo de Compose separado, PostgreSQL 17 tmpfs/red propia sin puertos y
+pytest está propuesto en `development.md`. No se modifican Compose raíz, servicios
+ajenos, devcontainer, coordinador, modelos ni migraciones. No se habilita ningún
+inspector por datos del llamador: la adaptación de fixture/capacidades debe revisarse
+explícitamente. Las propuestas Windows históricas siguientes quedan superadas como
+camino obligatorio, no implementadas ni requisitos para seguir desarrollando Identity.
+
+B4 agrega repositorio/UoW y registro de aplicación sin DDL o migraciones automáticas.
+Sus cinco casos PostgreSQL se preparan en persistence_cases.py, separados de los 19
+nodos B3 y bloqueados sin fixture revisado. Unitarias y API funcionan sin Docker/DB;
+la falta de acceso Docker no justifica más infraestructura auxiliar ni conectar la
+base persistente del Compose raíz. Ver desarrollo, decisiones y límites en
+`development.md` y resultados en `bitacora.md`.
+
 ## B3-B1b.3 — infraestructura preparada offline
 
 BUILD completo sobre `59a312d29e52ee9480223f2269b9776761997fab`.

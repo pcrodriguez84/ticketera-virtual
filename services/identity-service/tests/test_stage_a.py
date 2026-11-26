@@ -63,7 +63,10 @@ def test_health_and_openapi():
         response = client.get("/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
-        assert set(client.get("/openapi.json").json()["paths"]) == {"/health"}
+        assert set(client.get("/openapi.json").json()["paths"]) == {
+            "/health",
+            "/v1/auth/register",
+        }
 
 
 def test_environment_configuration(monkeypatch, tmp_path):
