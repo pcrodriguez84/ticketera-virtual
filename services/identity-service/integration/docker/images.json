@@ -1,0 +1,1 @@
+{"schema_version":"identity-b3b-images-v1","status":"blocked_unverified","platform":"linux/amd64","python":null,"postgres":null,"reason":"No verified local registry digests; external access is not authorized."}

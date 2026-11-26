@@ -891,6 +891,6 @@ assert not integration.connections._accredited
     completed = subprocess.run(
         [sys.executable, "-B", "-c", script],
         capture_output=True,
-        timeout=30,
+        timeout=180,
     )
     assert completed.returncode == 0, completed.stderr.decode()

@@ -1,5 +1,174 @@
 # Bitácora local — Identity Service
 
+## 2026-11-26 — B3-B1b.3: pasada final y cierre autorizado
+
+El responsable aprobó el BUILD general y autorizó una única pasada de ajustes,
+validación y commit local condicionado a controles satisfactorios. Rama y HEAD
+de partida verificados: feature/identity-service,
+`59a312d29e52ee9480223f2269b9776761997fab`.
+
+### Ajustes finales
+
+- PlanRequest contiene solo schema_version, manifiesto y escenario. `plan` no
+  requiere secretos y rechaza contraseña migradora, nonce y campos administrativos.
+- RunnerRequest y SetupRequest son contratos hermanos: heredan únicamente esos
+  campos públicos, sin herencia de credenciales entre procesos. Setup declara
+  explícitamente contraseña administrativa para conectar, contraseña migradora
+  para configurar el rol y nonce para insertar el marcador. Runner recibe solo
+  contraseña migradora y nonce. Ambos conservan la conversión a MigratorSecrets
+  para la fábrica/BootstrapPlan; nunca incluyen en ella el login administrativo.
+- El runtime rechaza SetupRequest. Pruebas adicionales verifican cada campo
+  administrativo prohibido en runner, errores sanitizados, repr/dumps sin los tres
+  secretos y control de salida que también detecta la contraseña administrativa.
+- Ignore endurecido con excepciones literales exactamente iguales a la allowlist,
+  más directorios padre. Pruebas cotejan contenido del tar, copia raíz del ignore,
+  fuentes COPY del Dockerfile, cierre de imports locales y exclusión de extras
+  sensibles. Sin Docker: esto demuestra coherencia estática, no reproducibilidad
+  completa ni interpretación efectiva de Docker/BuildKit.
+- images.json y requirements.lock conservan sus bloqueos explícitos por digests,
+  artefactos y hashes no verificados. No se habilitaron acreditadores ni conexiones.
+
+### Validación final
+
+Desde services/identity-service/, sin instalar ni descargar dependencias:
+
+| Comando | Resultado |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/infrastructure/test_integration_runner.py tests/infrastructure/test_integration_bootstrap.py tests/infrastructure/test_integration_image.py` | **69 passed**, 48.95 s |
+| `.venv/bin/python -m pytest` | **671 passed, 1 warning**, 190.70 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **54 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+El warning es el histórico Starlette/HTTPX. Se agregan once casos respecto del
+BUILD inicial: total de 69 pruebas nuevas sobre las 602 previas. Se corrigió un
+orden de imports detectado por Ruff antes de estos controles finales.
+
+### Alcance y cierre
+
+Se mantienen los mismos veinte archivos de B3-B1b.3: quince nuevos y cinco
+modificados, todos en integration/, tests/infrastructure/ y los dos documentos.
+Los componentes protegidos están intactos. La autorización contempla git add
+explícito, revisión íntegra del diff staged, cached --check y commit local con
+mensaje `feat(identity): preparar infraestructura segura de integracion docker`.
+El hash resultante y estado final se informan en la entrega, sin autoreferenciar
+el hash de este documento dentro de su propio commit.
+
+Permanecen pendientes la verificación externa de digests/wheels, construcción y
+verificación de imagen, raíz de confianza y canal Windows–runner, y validaciones
+Docker/PostgreSQL reales. No se ejecutaron infraestructura, instalaciones,
+descargas, push, merge o cambios de rama. El cierre no autoriza avanzar a
+B3-B1b.4, B3-B2 o B4.
+
+## 2026-11-26 — B3-B1b.3: infraestructura de integración, BUILD completo offline
+
+### Autorización y alcance
+
+- El responsable aprobó el PLAN y autorizó implementar B3-B1b.3 en un solo ciclo,
+  sin subdividirlo. B3-B1b.2 cerrado en el commit local
+  `59a312d29e52ee9480223f2269b9776761997fab`.
+- Rama/HEAD confirmados, árbol inicialmente limpio. Asistencia de OpenCode
+  (`openai/gpt-6.1-sol`). Sin Docker, Compose, conexiones reales, descargas,
+  instalación de dependencias ni operaciones Git de escritura.
+- Se crean quince archivos: siete módulos integration (runtime_contracts,
+  selection, bootstrap, runtime, runner, build_context, container_commands),
+  cinco artefactos integration/docker (Dockerfile, .dockerignore, requirements.in,
+  requirements.lock, images.json) y tres tests infrastructure (integration_runner,
+  integration_bootstrap, integration_image).
+- Se modifican conftest de integración, dos regresiones de infraestructura
+  (integration_connections e integration_fixture), migrations.md y esta bitácora.
+  Las regresiones previas solo ajustan timeout de hijos y traceback corto del
+  caso bloqueado. Total: veinte archivos, todos dentro del alcance autorizado.
+
+### Implementación
+
+- Contratos estrictos separados de setup/runner y entrada JSON binaria acotada a
+  12 KiB + EOF. Sin URLs, SQL, rutas/node IDs libres o secretos por argv/env.
+  Campos secretos excluidos de repr/dumps; wrappers SecretStr para la fábrica.
+- Selección inmutable de 19 nodos/21 operaciones, permisos exactos y perfiles
+  negativos independientes. Parejas rollback/audit indivisibles y al inicio del
+  baseline, upgrade sobre fixture fresco; mismo proceso y capacidades nuevas.
+- CLI describe/plan/bootstrap/run, adaptador pytest serial, runtime ContextVar
+  retirado en finally, comprobación de colección/orden y resultados de la fábrica.
+  Fallos/skips/operaciones ausentes no producen éxito; remanentes BLOCKED sin
+  aserciones ficticias. Salida RunEvidence por el serializador existente, no logs.
+- Ejecutor administrativo usa BootstrapPlan sin replicar reglas SQL. ROLES en
+  una conexión/transacción; CREATE DATABASE en conexión autocommit separada y sin
+  transacción; nueva conexión destino con identidad/logging propios y una
+  transacción para todas las fases de destino. Revalida vigencia por sentencia.
+  Siempre intenta cerrar todas las conexiones; cualquier preparación parcial
+  invalida el fixture, sin reintentos/adopción ni compensaciones SQL destructivas.
+- Identidad efectiva del driver, PostgreSQL 17, base/administrador/system_identifier,
+  logging de sentencias/binds/duración/muestreo y preloads comprobados mediante
+  consultas fijas. El system_identifier no acredita Docker por sí solo.
+- El inspector migrador original no se modificó. El acreditador administrativo
+  nuevo también falla por defecto con provenance_unavailable. Dobles positivos
+  solo en tests, sin flags/tokens/variables ni callbacks públicos habilitadores.
+- Dockerfile Python 3.12 con base externa obligatoriamente pendiente de verificación,
+  usuario 10001, código no escribible y pip --require-hashes/only-binary. Contexto
+  tar allowlist estable, sin symlinks, archivos sensibles ni workspace; política
+  .dockerignore copiada además a la raíz del tar. Constructores Docker puros,
+  rootfs read-only, tmpfs y privilegios mínimos, sin socket ni puertos publicados.
+
+### Bloqueos explícitos y límites
+
+- No hay digests registry ni hashes de wheels verificados localmente. images.json
+  contiene referencias nulas y status blocked_unverified; requirements.lock
+  deliberadamente no es instalable. Dockerfile verifica el estado antes de pip;
+  el constructor de argv build también rechaza los artefactos pendientes.
+  No se inventaron hashes ni se sustituyeron por referencias flotantes.
+- requirements.in fija Alembic 1.20.1, SQLAlchemy 2.1.9, Psycopg/psycopg-binary 3.3.9,
+  Pydantic 2.14.4, email-validator 2.4.0 y pytest 9.2.0. Falta lock transitivo con
+  artefactos reales y validación de plataforma/base antes de construir imagen.
+- stdin + EOF es transporte, no acreditación. Windows deberá imponer deadlines y
+  resolver canal autenticado/raíz de confianza, frescura, replay, inventario y
+  transición setup/runner. Sin acceso al daemon el runner no verifica de manera
+  independiente puertos publicados, daemon, imágenes o miembros globales de red.
+- Windows recuperará salida final acotada por attach/stdout sin mounts del
+  workspace; validar estructura no equivale a autenticar ejecución. No se depende
+  de recuperar tmpfs tras detener el contenedor. PowerShell no se implementó.
+- PostgreSQL real, HBA/SCRAM/logging efectivo, SQL/ACL/DDL, rollback, collation,
+  reflexión, exclusividad/sesiones, filesystem/tmpfs y cleanup real siguen para
+  validación autorizada posterior. Finalmente no garantiza cierre frente a kill
+  o caída de host, ni Python borrado físico de secretos en memoria.
+
+### Validación real de esta sesión
+
+Desde services/identity-service/, usando el venv existente:
+
+| Comando | Resultado final |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/infrastructure/test_integration_runner.py tests/infrastructure/test_integration_bootstrap.py tests/infrastructure/test_integration_image.py` | **58 passed**, 86.36 s |
+| `.venv/bin/python -m pytest` | **660 passed, 1 warning**, 184.25 s |
+| `.venv/bin/ruff check .` | **All checks passed!** |
+| `.venv/bin/ruff format --check .` | **54 files already formatted** |
+| `python -m pip --python .venv/bin/python check` | **No broken requirements found.** |
+| `git diff --check` | Sin errores |
+
+Se conservan 602 pruebas y se agregan 58. Los tests nuevos cubren cada nodo/perfil,
+permisos incompletos/incompatibles/vencidos, secretos y contratos, bloqueo real de
+ambas entradas antes del conector, fases/transacciones/errores administrativos,
+validación de driver/identidad/logging, materialización del plan existente, contexto
+determinista y comandos puros. Un intérprete hijo bloquea Engine/Psycopg/socket,
+importa los módulos nuevos, coteja los 19 node IDs reales y ejecuta el adaptador
+pytest con resultados dobles de los 10 nodos baseline/12 operaciones. Eso no prueba
+PostgreSQL ni acredita ejecución real de las aserciones SQL.
+
+Durante los ciclos iniciales se corrigieron formato/imports detectados por Ruff.
+La primera suite completa excedió su timeout global de 360 s; otras corridas
+detectaron timeouts históricos de 30/60 s en intérpretes hijos. Se amplió el límite
+de esos tests a 180 s manteniendo los bloqueos y aserciones, y se acotó el traceback
+del caso explícitamente bloqueado. La corrida completa final pasó todos los casos.
+Persiste solo el warning histórico Starlette/HTTPX.
+
+### Detención
+
+No se modificaron coordinador/config/env B3-B1a, ORM B2, revisiones históricas,
+pyproject, OpenSpec, Compose, devcontainer ni otros servicios. Rama y HEAD iniciales
+conservados; sin staging, commit, push, merge o cambio de rama. B3-B1b.3 queda para
+revisión integral y autorización del commit local. No se avanza a B3-B1b.4, B3-B2 o B4.
+
 ## 2026-11-24 — Etapa A
 
 ### Autorización y asistencia

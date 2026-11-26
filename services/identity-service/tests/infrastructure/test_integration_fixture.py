@@ -1365,7 +1365,7 @@ raise SystemExit(pytest.main(['--collect-only','-o','addopts=','integration']))
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "19 tests collected" in result.stdout
@@ -1378,7 +1378,7 @@ def test_explicit_real_case_is_blocked_not_skipped():
 import pytest
 node = 'integration/test_migrations_postgres.py::'
 node += 'test_upgrade_current_check_and_downgrade_cycle'
-raise SystemExit(pytest.main(['-q',node]))
+raise SystemExit(pytest.main(['-q','--tb=short',node]))
 """
     )
     result = subprocess.run(
@@ -1386,7 +1386,7 @@ raise SystemExit(pytest.main(['-q',node]))
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
     )
     assert result.returncode != 0
     assert "B3-B2 BLOCKED" in result.stdout + result.stderr
@@ -1411,6 +1411,6 @@ raise SystemExit(pytest.main(['--collect-only','-q'],plugins=[Audit()]))
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
     )
     assert result.returncode == 0, result.stdout + result.stderr

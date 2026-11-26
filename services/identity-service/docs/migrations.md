@@ -1,5 +1,190 @@
 # Migraciones Identity — coordinación y preparación offline B3
 
+## B3-B1b.3 — infraestructura preparada offline
+
+BUILD completo sobre `59a312d29e52ee9480223f2269b9776761997fab`.
+No habilita ejecución real: el inspector migrador original y el acreditador
+administrativo nuevo continúan devolviendo `provenance_unavailable`. Ningún JSON,
+token, variable o booleano acredita recursos. Los recorridos positivos se prueban
+exclusivamente con dobles; Docker/PostgreSQL requieren autorización posterior.
+
+### Imagen y contexto
+
+`integration/docker/Dockerfile` exige `BASE_IMAGE` sin default, previsto para
+`python:3.12.<patch>-slim-bookworm@sha256:<digest>` sobre `linux/amd64`.
+`images.json` registra **blocked_unverified**, con referencias nulas. El lock
+contiene un requisito deliberadamente irresoluble: no hay una instalación vacía
+que pueda aparentar éxito. No se inventaron hashes ni se usaron tags flotantes.
+
+`requirements.in` fija Alembic 1.20.1, SQLAlchemy 2.1.9, Psycopg y psycopg-binary
+3.3.9, Pydantic 2.14.4, email-validator 2.4.0 y pytest 9.2.0. Falta completar el
+cierre transitivo con hashes de wheels verificados para la plataforma. El runner
+comprueba Python 3.12 y las cuatro versiones de migración/driver antes de ejecutar.
+No instala FastAPI, Uvicorn, HTTPX, Ruff, compiladores ni herramientas Docker.
+
+`build_context.context_bytes(service_root)` devuelve bytes tar y SHA256 del tar:
+allowlist exacta, orden estable, mtime/UID/GID cero y archivos 0444. No escribe ni
+ejecuta comandos. Rechaza symlinks y archivos ausentes; nunca recorre el workspace
+para incorporar extras. Incluye una copia de `.dockerignore` en la raíz del tar,
+además del original del directorio Docker. Las excepciones del ignore enumeran
+exactamente los archivos de la allowlist y sus directorios padre, sin reincluir
+subárboles completos mediante wildcards. No admite `.env`, `.git`, `.venv`,
+credenciales o caches. El hash de contexto es trazabilidad, no firma ni prueba de
+procedencia. No sustituye la verificación independiente del código del runner.
+
+La imagen ejecuta UID/GID 10001, código no escribible y HOME privado. Los comandos
+puros de `container_commands.py` describen rootfs read-only, todas las capabilities
+eliminadas, no-new-privileges, límites de CPU/memoria/PIDs y tmpfs HOME/tmp/results.
+No contienen secretos, puertos publicados, mounts del workspace o socket Docker.
+La construcción de argv de build también rechaza los artefactos bloqueados del
+repositorio. Estas funciones no ejecutan Docker ni constituyen un provisionador.
+
+### Entrada y CLI
+
+Desde la raíz del servicio: `python -m integration.runner <comando>`.
+
+| Comando | Entrada y salida |
+| --- | --- |
+| describe | Versiones reales compatibles; sin entrada secreta ni conexión |
+| plan | PlanRequest público, sin secretos; selección de node IDs internos; no conecta |
+| bootstrap | SetupRequest; estado preparado solo si completa todo el lifecycle |
+| run | RunnerRequest; evidencia mediante integration/evidence.py |
+
+Cada invocación CLI atiende una solicitud y termina. Entrada: un único documento
+JSON UTF-8 por stdin binario, máximo 12288 bytes y EOF obligatorio; sin TTY, shell,
+archivos de entrada, variables con secretos, URLs, SQL, revisiones, callbacks ni
+node IDs del usuario. El framing de esta versión es documento completo + EOF,
+sin una segunda envoltura binaria redundante. El host futuro debe imponer deadline
+de entrega/EOF y de proceso: el límite de bytes no impide un emisor que no cierre.
+
+PlanRequest contiene únicamente schema_version `identity-b3b-runtime-v1`, manifest
+RunManifest y scenario FixtureScenario. Esos son todos los datos necesarios para
+consultar la selección: no requiere ni acepta contraseñas o nonce.
+
+RunnerRequest y SetupRequest son contratos hermanos; comparten solo PlanRequest,
+que no tiene secretos. SetupRequest no hereda RunnerRequest y no se admite como
+runtime migrador. Los campos secretos se declaran explícitamente en cada contrato:
+
+| Proceso | Secretos necesarios y finalidad |
+| --- | --- |
+| Setup administrativo | administrator_password para autenticación administrativa; password del migrador para crear/configurar su rol; fixture_nonce para insertar el marcador |
+| Runner migrador | Solo password del migrador y fixture_nonce para autenticar y comprobar el fixture; nunca administrator_password |
+| plan | Ninguno |
+
+SetupRequest declara además setup_id completo y distinto, cluster_database=`postgres`
+y cluster_system_identifier decimal. `password` siempre significa contraseña del
+migrador; nunca se reutiliza como login administrativo. El método secrets() de ambos
+contratos produce exclusivamente MigratorSecrets para BootstrapPlan o la fábrica:
+no transporta la contraseña administrativa. Los secretos son strings en la frontera
+JSON, excluidos de repr/dumps y convertidos a SecretStr para ese contrato interno.
+El control de salida de setup revisa también su contraseña administrativa.
+El runner rechaza cada campo administrativo y plan rechaza todos los campos secretos.
+Modelos estrictos, extras/claves duplicadas/constantes no finitas prohibidos y errores
+genéricos; importar y consultar plan no acredita ni abre conexiones.
+
+El manifiesto conserva su vigencia máxima de 15 minutos. No se renueva ni transfiere
+una capacidad por wire; cada operación llama a accredit_run y consume una capacidad
+nueva mediante la fábrica existente, que reinspeccionaría con frescura de 30 s.
+El loader pytest solo reconoce el runtime privado activo en ContextVar. Fuera del
+runner conserva `B3-B2 BLOCKED`, sin skip ni lectura de credenciales del entorno.
+
+### Selección, ejecución y resultados
+
+Tabla inmutable de 19 nodos / 21 operaciones. Baseline completo: 10 nodos y 12
+operaciones; primero upgrade rollback/audit sobre fixture fresco, después downgrade
+rollback/audit, ciclo, catálogo, aislamiento, divergencia, constraints, tipos y los
+dos marcadores baseline. Las parejas son un mismo nodo, consecutivas, en un proceso,
+con nuevas capacidades y conexiones por operación. No se serializa su expectativa.
+
+Los nueve negativos tienen un run independiente por escenario y un solo permiso.
+Se rechazan parejas incompletas, escenarios mezclados, permisos no cubiertos y
+migraciones directas en este runner de verificaciones. Las migraciones públicas
+existentes siguen siendo API separada; no se amplía el CLI con ejecución libre.
+
+Una llamada pytest serial para los nodos exactos, `-x`, sin cache, traceback ni
+addopts heredados; autoload debe estar desactivado y PYTEST_ADDOPTS/PYTEST_PLUGINS
+ausentes. La colección se coteja con la secuencia autorizada. Orden incorrecto,
+skip, error o resultado ausente impiden éxito. La fábrica produce cada resultado;
+no se traduce texto pytest a PASSED. El resto queda BLOCKED sin checks/aserciones.
+
+RunEvidence se serializa mediante el módulo existente: máximo 16 KiB, enums y
+campos cerrados, sin SQL, filas, snapshots, traceback o logs. Pytest no publica
+su salida cruda. stdout entrega un solo JSON final + newline; el newline es framing
+y no forma parte del límite de evidencia. Errores previos usan un objeto `code`
+cerrado; bootstrap usa `{"status":"prepared"}` solo tras cierre satisfactorio.
+Códigos de proceso: 0 éxito, 2 solicitud/error controlado, 3 procedencia no disponible,
+4 ejecución pytest fallida, 5 fallo al entregar la respuesta de error.
+
+### Administración y preparación parcial
+
+`bootstrap.py` consume el BootstrapPlan original, sin duplicar sus reglas SQL:
+
+1. Revalida SetupRequest/selección; acreditación administrativa independiente,
+   bloqueada por defecto; controla HOME/libpq/logging antes de conectar.
+2. Conexión administrativa a postgres: una transacción para identidad/logging y
+   TODOS los pasos ROLES, incluidos SET LOCAL y ALTER ROLE PASSWORD.
+3. Tras commit, conexión distinta autocommit a postgres; revalida identidad/logging,
+   exige estado IDLE y ejecuta únicamente CREATE DATABASE fuera de transacción.
+4. Nueva conexión a la base destino: identidad/logging propios; una transacción
+   para HARDEN, SCHEMAS, MARKER, DECOYS y escenario negativo, en orden.
+5. Revalida vigencia por sentencia del plan y antes del commit final; siempre intenta
+   cerrar todas las conexiones abiertas, aunque falle una de las limpiezas.
+
+Identidad: host/hostaddr/puerto/base/administrador efectivos, PostgreSQL major 17,
+session_user=current_user y system_identifier esperado. Este último no prueba
+procedencia por sí solo. Logging exige no registrar sentencias/parámetros ni
+duración/muestreo, `log_min_error_statement=panic` y preloads vacíos. El secreto de
+ALTER ROLE se materializa solo dentro del ejecutor; jamás se exporta como evidencia.
+
+Error implica rollback donde corresponde, interrupción de fases y fixture inválido.
+No se reintenta, adopta ni reutiliza preparación parcial; un CREATE DATABASE con
+resultado incierto se trata como fallo. La limpieza Docker futura elimina solamente
+IDs propios, sin compensaciones SQL ni prune. Setup debe terminar y retirarse antes
+de conectar el migrador. No se comparte su contraseña ni conexión con ese proceso.
+Finally intenta cierre incluso ante interrupción; kill/caída de host no garantizan
+cleanup. Python no garantiza borrado físico de strings secretos en memoria.
+
+### Entrega futura de Windows y frontera de confianza
+
+PowerShell deberá verificar antes de crear: contexto/endpoint/daemon Linux esperado,
+plataforma, autorización, fuentes/contexto, digests y lock, nombres/IDs no colisionados,
+subred exclusiva y plan sin puertos/mounts persistentes. Inicializará administrador,
+SCRAM/HBA y logging seguros antes de enviar secretos. Transportará solicitudes por
+stdin/attach sin transcripción ni secretos en argumentos/env, conservará inventario
+y retirará setup antes de observar la red exacta PostgreSQL/runner.
+
+El runner puede comprobar versiones, entorno, propiedades locales y después del
+acreditador los datos del driver/servidor. Sin daemon/socket no acredita por sí solo
+daemon Docker, puertos publicados, inventario global, miembros de red o digest real
+de imagen. Un JSON, hash declarado, etiqueta, hostname o token fijo no lo resuelve.
+ResourceObservation original describe únicamente la fase posterior a setup; no se
+reinterpreta como aprobación administrativa. El futuro inspector de setup deberá
+acreditar también ese contenedor y la transición de participantes.
+
+Queda pendiente una raíz de confianza externa y canal autenticado con frescura,
+anti-replay y vinculación a recursos/operaciones; firmas con claves enviadas en el
+mismo payload no bastan. No se implementa criptografía aparente ni bypass. El host
+deberá verificar sesiones/clientes inesperados y exclusividad real en B3-B2.
+
+Resultados: recuperar stdout/attach acotado antes de eliminar el contenedor, validar
+esquema/tamaño/IDs/operaciones/exit code y sanitizar errores del host. No depender de
+tmpfs después de detener el contenedor ni publicar docker logs como evidencia.
+La evidencia válida estructuralmente no es prueba criptográfica de ejecución.
+No hay provisionador PowerShell en esta entrega.
+
+### Validación pendiente real
+
+No se construyó imagen ni se resolvieron paquetes externos. Verificar posteriormente
+wheels/hashes/digests, compatibilidad real de la base y tmpfs, SCRAM/HBA/logging,
+SQL/ACL/DDL, rollback, backend_pid distinto, reflexión Alembic, tiempos y cleanup.
+La reproducibilidad binaria requiere además normalizar builder/timestamps/plataforma.
+Estos pendientes no habilitan B3-B1b.4, B3-B2 ni B4 automáticamente.
+
+La pasada final verifica offline los bytes/miembros exactos del tar, la equivalencia
+de ambos ignores, las fuentes COPY del Dockerfile, el cierre de imports locales y
+la exclusión de archivos sensibles adicionales. Esto acredita coherencia estática,
+no que Docker haya interpretado/construido la receta ni reproducibilidad completa.
+
 Estado: B3-A cerrado en `a2c88dfda96d74eed76567cd8bfabb685392130d`.
 B3-B1a cerrado en `65c397469c05467358fae250d96f380d33de5e74`, exclusivamente
 offline. B3-B1b.1 cerrado en `ebcda32a69f96cd41e0c69bccb13b95658559d24`.

@@ -21,7 +21,9 @@ class IntegrationRuntime:
 
 
 def _load_runtime():
-    raise pytest.UsageError("B3-B2 BLOCKED: trusted accredited runtime unavailable")
+    from integration.runtime import load_runtime
+
+    return load_runtime()
 
 
 @pytest.fixture(scope="session")
