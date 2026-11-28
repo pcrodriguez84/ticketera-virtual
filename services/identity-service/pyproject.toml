@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Ticketera Virtual - Identity Service"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+  "PyJWT==2.15.1",
+  "cryptography==48.0.1",
   "alembic>=1.13,<2.0",
   "email-validator>=2.2,<3.0",
   "fastapi>=0.115,<1.0",

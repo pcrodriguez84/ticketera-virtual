@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -38,3 +39,34 @@ class UserResponse(BaseModel):
             roles=user.roles,
             created_at=user.created_at,
         )
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    email: str = Field(json_schema_extra={"format": "email"})
+    password: SecretStr = Field(repr=False)
+
+    @field_validator("email")
+    @classmethod
+    def normalized_email(cls, value):
+        return normalize_and_validate_email(value)
+
+
+class TokenResponse(BaseModel):
+    accessToken: str
+    tokenType: Literal["Bearer"] = "Bearer"
+    expiresIn: int = Field(default=900, ge=1)
+
+
+class PublicJWK(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kty: Literal["RSA"]
+    kid: str
+    use: Literal["sig"]
+    alg: Literal["RS256"]
+    n: str
+    e: str
+
+
+class Jwks(BaseModel):
+    keys: list[PublicJWK]

@@ -1,6 +1,7 @@
 from typing import Protocol, Self
 from uuid import UUID
 
+from app.application.auth import Credentials
 from app.domain.user import User
 
 
@@ -8,6 +9,7 @@ class UserRepository(Protocol):
     def add(self, user: User, password_hash: str) -> None: ...
     def get_by_id(self, user_id: UUID) -> User | None: ...
     def get_by_email(self, email: str) -> User | None: ...
+    def get_credentials(self, email: str) -> Credentials | None: ...
 
 
 class UnitOfWork(Protocol):

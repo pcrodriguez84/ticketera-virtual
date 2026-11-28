@@ -66,6 +66,9 @@ def test_health_and_openapi():
         assert set(client.get("/openapi.json").json()["paths"]) == {
             "/health",
             "/v1/auth/register",
+            "/v1/auth/login",
+            "/v1/users/me",
+            "/.well-known/jwks.json",
         }
 
 

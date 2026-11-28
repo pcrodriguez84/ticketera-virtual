@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.application.auth import Credentials
 from app.application.errors import DuplicateEmailError, PersistenceError
 from app.domain.email import normalize_and_validate_email
 from app.domain.user import Role, User
@@ -80,6 +81,32 @@ class SQLAlchemyUserRepository:
 
     def get_by_email(self, email: str) -> User | None:
         return self._get(UserModel.email == normalize_and_validate_email(email))
+
+    def get_credentials(self, email: str) -> Credentials | None:
+        self._require_active()
+        email = normalize_and_validate_email(email)
+        try:
+            entity = self._session.execute(
+                select(UserModel)
+                .options(selectinload(UserModel.roles))
+                .where(UserModel.email == email)
+            ).scalar_one_or_none()
+            if entity is None:
+                return None
+            user = User(
+                id=entity.id,
+                email=entity.email,
+                display_name=entity.display_name,
+                roles=tuple(
+                    Role(r.role) for r in sorted(entity.roles, key=lambda r: r.role)
+                ),
+                created_at=entity.created_at,
+            )
+            if type(entity.password_hash) is not str or not entity.password_hash:
+                raise PersistenceError()
+            return Credentials(user, entity.password_hash)
+        except (SQLAlchemyError, ValueError):
+            raise PersistenceError() from None
 
     def _get(self, predicate) -> User | None:
         self._require_active()

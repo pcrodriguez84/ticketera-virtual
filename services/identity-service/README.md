@@ -1,10 +1,14 @@
-# Identity Service — persistencia y registro
+# Identity Service — persistencia, registro y autenticación
 
 Microservicio Python 3.12/FastAPI con repositorio PostgreSQL 17/SQLAlchemy,
 transacciones y registro público conforme a `docs/api/identity-openapi.yaml`:
 
 - `POST /v1/auth/register`: email/password/displayName, 201 User, 409 por email
   normalizado existente, 422 por entrada inválida; únicamente CUSTOMER.
+- `POST /v1/auth/login`: credenciales, JWT RS256 de 900 segundos por defecto;
+  401 uniforme.
+- `GET /v1/users/me`: Bearer válido, perfil actualizado desde PostgreSQL.
+- `GET /.well-known/jwks.json`: claves exclusivamente públicas.
 - `GET /health`: 200 `{"status":"ok"}`. Es liveness, no readiness: no conecta a
   PostgreSQL, JWKS ni otros servicios.
 
@@ -29,8 +33,10 @@ No instalan dependencias. No disponer de cliente/socket Docker impide las prueba
 PostgreSQL reales, pero no bloquea implementación, pruebas unitarias o de API.
 El puerto es un ejemplo y debe estar libre. Se desactiva el access log de Uvicorn
 para evitar un segundo registro con URL y parámetros sin sanitizar.
-Las dependencias usan rangos compatibles; las versiones verificadas están en
-`docs/bitacora.md` y no constituyen un lockfile.
+Las dependencias usan rangos compatibles salvo PyJWT/cryptography, fijadas a las
+versiones verificadas B5. Véase `docs/b5-authentication.md` para configuración de
+claves externas, rotación, decisiones aprobadas, evidencia y pendientes B5;
+`docs/bitacora.md` conserva la evidencia histórica. No constituyen un lockfile.
 
 ## Configuración y observabilidad
 
@@ -53,8 +59,8 @@ migraciones. Las fábricas/acreditadores de integración B3 siguen bloqueados.
 Registro valida primero, genera UUID/fecha UTC, calcula PBKDF2-HMAC-SHA256 con
 600.000 iteraciones y salt aleatorio de 16 bytes, y persiste únicamente el hash.
 No se recorta ni normaliza la contraseña o displayName. No hay requisitos nuevos
-de complejidad. El algoritmo es una decisión local de este BUILD, documentada para
-revisión integral: no se presenta como algoritmo previamente ratificado por OpenSpec.
+de complejidad. El algoritmo fue incorporado en B4 y su reutilización fue ratificada
+para B5; no se presenta como algoritmo previamente ratificado por OpenSpec.
 
 Usuario y roles se guardan con un commit conjunto; UNIQUE uq_users_email es la
 autoridad frente a concurrencia. Solo SQLSTATE 23505 de esa restricción exacta en
@@ -84,9 +90,12 @@ el fallo. Esta etapa no incorpora streaming ni tareas de fondo.
 
 Las rutas `/test/*` existen solo en las pruebas. FastAPI mantiene su documentación
 técnica automática; el registro generado se contrasta con su operación contractual.
-Login, perfil, JWT, JWKS y alta privilegiada no se implementan en este BUILD.
+Login, perfil, JWT RS256, JWKS y dependencias de autorización por roles están
+implementados en B5. El alta privilegiada sigue fuera de este BUILD.
 Los modelos y migraciones B2/B3 se conservan sin modificar. El rollback efectivo,
 round-trip y concurrencia PostgreSQL tienen cinco casos preparados en
-`integration/persistence_cases.py`, con fixture bloqueado pendiente de la adaptación
-Compose revisada. La colección explícita es offline; no ejecutar esos casos contra
+`integration/persistence_cases.py`; B5 agrega un caso en
+`integration/authentication_cases.py`. Los seis casos tienen fixture bloqueada
+pendiente de la adaptación Compose revisada. La colección explícita es offline;
+no ejecutar esos casos contra
 bases compartidas. Las pruebas ordinarias no los incluyen ni los presentan aprobados.
