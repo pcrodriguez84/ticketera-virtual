@@ -322,5 +322,8 @@ raise SystemExit(pytest.main(['--tb=short',node]))
     )
     assert result.returncode != 0
     assert "5 tests collected" in result.stdout
-    assert "B4 PostgreSQL BLOCKED" in result.stdout + result.stderr
+    assert (
+        "B4/B5 PostgreSQL requires inspected B6 Compose"
+        in result.stdout + result.stderr
+    )
     assert "skipped" not in result.stdout

@@ -156,6 +156,32 @@ def _build(manifest, secrets, scenario):
         )
         else None,
     )
+    return _sql_plan(run_id, manifest.destination.database, roles, scenario, secrets)
+
+
+def build_compose_bootstrap_plan(
+    run_id: str, secrets: MigratorSecrets
+) -> BootstrapPlan:
+    """Baseline SQL only; Docker inspection belongs to the Compose launcher.
+
+    Does not grant a B3 capability or accept invented resource manifests.
+    """
+    secrets = revalidate_model(MigratorSecrets, secrets)
+    if run_id != secrets.run_id:
+        raise ContractError()
+    roles = FixtureRoles(
+        administrator=f"identity_admin_{run_id}",
+        control_owner=f"identity_fixture_{run_id}",
+        decoy_owner=f"identity_decoy_{run_id}",
+        migrator=f"identity_migrator_{run_id}",
+        membership_owner=None,
+    )
+    return _sql_plan(
+        run_id, f"identity_b6_test_{run_id}", roles, FixtureScenario.BASELINE, secrets
+    )
+
+
+def _sql_plan(run_id, database, roles, scenario, secrets):
     steps = []
 
     def add(phase, template, *identifiers, bindings=()):
@@ -204,18 +230,18 @@ def _build(manifest, secrets, scenario):
         AdminPhase.DATABASE,
         "CREATE DATABASE {} OWNER {} TEMPLATE template0 ENCODING 'UTF8' "
         "LC_COLLATE 'C' LC_CTYPE 'C' LOCALE_PROVIDER libc",
-        manifest.destination.database,
+        database,
         roles.administrator,
     )
     add(
         AdminPhase.HARDEN,
         "REVOKE ALL ON DATABASE {} FROM PUBLIC",
-        manifest.destination.database,
+        database,
     )
     add(
         AdminPhase.HARDEN,
         "GRANT CONNECT ON DATABASE {} TO {}",
-        manifest.destination.database,
+        database,
         roles.migrator,
     )
     add(AdminPhase.HARDEN, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")
@@ -325,6 +351,4 @@ CREATE TABLE identity_fixture.marker (
                 roles.membership_owner,
                 roles.migrator,
             )
-    return BootstrapPlan(
-        run_id, manifest.destination.database, roles, scenario, tuple(steps)
-    )
+    return BootstrapPlan(run_id, database, roles, scenario, tuple(steps))

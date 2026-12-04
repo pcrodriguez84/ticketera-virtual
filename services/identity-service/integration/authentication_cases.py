@@ -1,43 +1,19 @@
-"""B5 PostgreSQL cases: explicit collection, blocked disposable fixture only."""
+"""B5 real PostgreSQL and real HTTP; only through the disposable B6 Compose."""
 
-import json
 from dataclasses import replace
 from uuid import uuid4
 
-import jwt
-import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi.testclient import TestClient
+import httpx
 from sqlalchemy import delete, update
 
-from app.api.auth import get_tokens
-from app.api.routes.authentication import get_login, get_profile
-from app.application.auth import GetProfile, Login
+from app.application.auth import GetProfile
 from app.application.register import RegisterCommand, RegisterCustomer
-from app.core.config import Settings
 from app.infrastructure.db.models import UserModel, UserRoleModel
 from app.infrastructure.passwords import PBKDF2PasswordHasher
-from app.infrastructure.tokens import TokenService
-from app.main import create_app
 from integration.persistence_cases import persistence_runtime as persistence_runtime
 
 
-@pytest.fixture
-def tokens():
-    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = private.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key()))
-    public.pop("key_ops", None)
-    public.update(kid="b5-postgres-test", alg="RS256", use="sig")
-    return TokenService(pem, {"keys": [public]}, "b5-postgres-test")
-
-
-def test_postgresql_credentials_login_and_current_profile(persistence_runtime, tokens):
+def test_postgresql_credentials_login_and_current_profile(persistence_runtime):
     factory = persistence_runtime.unit_of_work
     hasher = PBKDF2PasswordHasher()
     user = RegisterCustomer(factory, hasher).execute(
@@ -50,12 +26,9 @@ def test_postgresql_credentials_login_and_current_profile(persistence_runtime, t
     assert credentials.user == user
     assert hasher.verify("synthetic-password", credentials.password_hash)
     assert not hasattr(user, "password_hash")
-    service = Login(factory, hasher, tokens)
-    app = create_app(Settings(environment="test"))
-    app.dependency_overrides[get_tokens] = lambda: tokens
-    app.dependency_overrides[get_login] = lambda: service
-    app.dependency_overrides[get_profile] = lambda: GetProfile(factory)
-    with TestClient(app) as client:
+    with httpx.Client(
+        base_url="http://identity:8001", timeout=30, trust_env=False
+    ) as client:
         response = client.post(
             "/v1/auth/login",
             json={"email": user.email.upper(), "password": "synthetic-password"},

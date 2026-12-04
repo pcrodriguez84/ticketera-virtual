@@ -1,5 +1,18 @@
 # Migraciones Identity — coordinación y preparación offline B3
 
+## Actualización B6 (vigente)
+
+`b6-integration.md` documenta la ruta Compose aprobada. Comparte el constructor SQL
+de BootstrapPlan y conserva `run_migration`, sus guardas y el env.py histórico.
+La procedencia se comprueba directamente en Docker desde el terminal local antes
+del arranque, sin capacidades por wire ni bypass del coordinador. El CLI ordinario
+y el runner B3 permanecen cerrados. Las limitaciones históricas de acreditación y
+artefactos B3 que siguen abajo no son requisitos de construir un broker para B6.
+No se declara validación real: Docker Desktop e imágenes locales fueron verificados
+por el usuario desde Windows; faltan construir B6 y ejecutar PostgreSQL/E2E. El
+procedimiento vigente usa tags locales y pip desde pyproject.toml, no el lock B3
+bloqueado ni un wheelhouse B6.
+
 ## Decisión vigente — Compose + pytest y continuidad B4
 
 Compose + pytest es el mecanismo principal ratificado; PowerShell y broker Windows

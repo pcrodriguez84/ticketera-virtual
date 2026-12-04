@@ -1,5 +1,19 @@
 # Desarrollo Identity: decisión Compose + pytest y BUILD funcional B4
 
+## Actualización B6 (vigente)
+
+El procedimiento actual está en `b6-integration.md`: Compose independiente,
+inspección local pequeña, bootstrap SQL compartido y coordinador Alembic existente.
+Los seis casos B4/B5 ya tienen fixture restringida a ese entorno y se prepararon
+tres casos adicionales de catálogo/HTTP real. Docker no está disponible en el
+devcontainer inspeccionado: no se ejecutaron PostgreSQL/E2E. El usuario verificó
+Docker Desktop y las imágenes `postgres:17`/`python:3.12-slim` desde Windows; la
+ejecución queda preparada para PowerShell con Compose nativo. El build convencional
+usa pyproject.toml y PyPI, sin wheelhouse manual. Las secciones siguientes conservan
+el contexto B4;
+sus propuestas de adaptación quedan concretadas por B6, sin habilitar el runner
+histórico B3 ni introducir sistemas PowerShell o brokers (solo comandos de terminal).
+
 ## Decisión y retiro de PowerShell
 
 Docker Compose + pytest es el mecanismo principal ratificado. Identity, Event y
