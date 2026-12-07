@@ -31,7 +31,12 @@ from app.infrastructure.db.migration_config import (
     MigrationTarget,
     reject_libpq_environment,
 )
-from app.infrastructure.db.migration_online import MigrationOperation, run_migration
+from app.infrastructure.db.migration_online import (
+    _IDENTITY_TOAST_AUXILIARIES_SQL,
+    MigrationOperation,
+    OnlineMigrationError,
+    run_migration,
+)
 from integration.contracts import MigratorSecrets
 from integration.fixture import AdminPhase, build_compose_bootstrap_plan
 
@@ -300,6 +305,9 @@ def setup():
             with migration_engine.connect() as conn:
                 run_migration(conn, settings, target, operation)
                 observed = catalog_snapshot(conn)
+                print("B6 setup: verify storage metadata", flush=True)
+                storage = validate_identity_storage(conn)
+                print("B6 storage metadata: " + json.dumps(storage), flush=True)
                 if baseline is None:
                     baseline = observed
                 elif observed != baseline:
@@ -340,6 +348,21 @@ def setup():
                 sql.Identifier(testing["username"])
             )
         )
+        # Read-only observation of disposable decoys for before/after assertions.
+        # No foreign-schema privilege is granted to the application account.
+        for schema in ("events", "sales"):
+            conn.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema), sql.Identifier(testing["username"])
+                )
+            )
+            conn.execute(
+                sql.SQL("GRANT SELECT ON {}.probe, {}.alembic_version TO {}").format(
+                    sql.Identifier(schema),
+                    sql.Identifier(schema),
+                    sql.Identifier(testing["username"]),
+                )
+            )
     # Check least privileges using the account itself, before API starts.
     app_engine = engine(application)
     try:
@@ -352,6 +375,61 @@ def setup():
     print(
         "B6 setup: catalog, idempotence and application privileges checked", flush=True
     )
+
+
+def validate_identity_storage(conn):
+    """Catalog-only check on the already verified B6 migrator connection.
+
+    Return fixed counters/booleans only, never arbitrary object names or owners.
+    The shared classifier is also used by the coordinator's ownership policy.
+    """
+    tables = conn.execute(
+        sa.text("""
+        SELECT c.relname, c.relkind, c.relowner = r.oid AS owned, c.oid
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_roles r ON r.rolname = current_user
+        WHERE n.nspname = 'identity' AND c.relkind IN ('r', 'p')
+        ORDER BY c.relname
+        """)
+    ).all()
+    if {row[0] for row in tables} != {"users", "user_roles", "alembic_version"} or any(
+        row[1] != "r" or row[2] is not True for row in tables
+    ):
+        raise RuntimeError("Unexpected Identity storage metadata")
+    versions = conn.execute(
+        sa.text("""
+        SELECT n.nspname FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
+        WHERE r.rolname = current_user AND c.relname = 'alembic_version'
+        ORDER BY n.nspname
+        """)
+    ).all()
+    if versions != [("identity",)]:
+        raise RuntimeError("Unexpected version table location")
+    auxiliaries = conn.execute(sa.text(_IDENTITY_TOAST_AUXILIARIES_SQL)).all()
+    own_foreign = conn.execute(
+        sa.text("""
+        SELECT c.oid FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
+        WHERE r.rolname = current_user AND n.nspname <> 'identity'
+        """)
+    ).all()
+    if {row[0] for row in own_foreign} != {row[0] for row in auxiliaries}:
+        raise RuntimeError("Unexpected foreign owned relation")
+    expected_parents = {row[3] for row in tables if row[0] != "alembic_version"}
+    for parent in expected_parents:
+        if sorted(row[2] for row in auxiliaries if row[1] == parent) != ["i", "t"]:
+            raise RuntimeError("Incomplete Identity TOAST metadata")
+    return {
+        "identity_tables": len(tables),
+        "version_in_identity": True,
+        "toast_tables": sum(row[2] == "t" for row in auxiliaries),
+        "toast_indexes": sum(row[2] == "i" for row in auxiliaries),
+        "unexpected_foreign_owned_relations": 0,
+    }
 
 
 def catalog_snapshot(conn):
@@ -528,6 +606,8 @@ def main():
             raise ValueError()
         commands[sys.argv[1]]()
     except Exception as error:
+        if type(error) is OnlineMigrationError:
+            print(json.dumps(error.safe_diagnostic()), file=sys.stderr)
         command = (
             sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in commands else "invalid"
         )

@@ -1,4 +1,4 @@
-# Migraciones Identity — coordinación y preparación offline B3
+# Migraciones Identity — estado operativo B6 e historial B3
 
 ## Actualización B6 (vigente)
 
@@ -8,10 +8,32 @@ La procedencia se comprueba directamente en Docker desde el terminal local antes
 del arranque, sin capacidades por wire ni bypass del coordinador. El CLI ordinario
 y el runner B3 permanecen cerrados. Las limitaciones históricas de acreditación y
 artefactos B3 que siguen abajo no son requisitos de construir un broker para B6.
-No se declara validación real: Docker Desktop e imágenes locales fueron verificados
-por el usuario desde Windows; faltan construir B6 y ejecutar PostgreSQL/E2E. El
-procedimiento vigente usa tags locales y pip desde pyproject.toml, no el lock B3
-bloqueado ni un wheelhouse B6.
+**B6 aprobado con pendientes:** el usuario confirmó una ejecución Docker Desktop
+con PostgreSQL 17.12, setup correcto, Identity healthy y **10 passed in 3.00s**;
+se eliminaron cinco contenedores, cuatro volúmenes y una red. La última suite
+offline previa a la consolidación documental fue **949 passed** y controles de
+calidad correctos. Proyecto, imagen y procedencia constan en `b6-integration.md`.
+
+El baseline de setup exige upgrade/current/check/upgrade, revisión/catálogo
+estables y comprobación de almacenamiento: identity.alembic_version, tablas propias,
+propietarios y auxiliares TOAST vinculados con sus índices. El éxito respalda ese
+recorrido del código; no se inventan OIDs o líneas de metadatos no aportadas.
+Las correcciones acumuladas preservan CASE de secuencias, excepción exclusiva
+UPDATE de pg_catalog.pg_settings, propiedad TOAST demostrada por catálogo y
+diagnósticos sanitizados. Modelos, env.py y revisión histórica no cambiaron.
+
+Los diez casos incluyen negativos 42501 de la **cuenta de aplicación**; no ejecutan
+los escenarios de migrador sobreprivilegiado de test_postgres_privileges.py ni la
+matriz B3 completa. Siguen pendientes en PostgreSQL real grants de tabla/columna,
+MAINTAIN, secuencias USAGE/UPDATE, PUBLIC, membresías/herencia, propiedad ajena y
+marcadores inválidos/ausentes/con propietario incorrecto. Las regresiones offline
+no prueban ACL reales. No se declara validación exhaustiva de seguridad.
+
+OpenCode no accedió a Docker. El procedimiento usa tags locales y pip desde
+pyproject.toml, no el lock B3 bloqueado ni un wheelhouse B6. **Las secciones
+siguientes conservan el historial B3/B4**; sus estados de preparación, fixtures
+bloqueadas y propuestas no sustituyen este estado vigente. La reconciliación de
+OpenSpec sigue pendiente y no se modifica en esta consolidación.
 
 ## Decisión vigente — Compose + pytest y continuidad B4
 

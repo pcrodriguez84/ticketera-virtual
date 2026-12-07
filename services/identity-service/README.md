@@ -14,14 +14,22 @@ transacciones y registro público conforme a `docs/api/identity-openapi.yaml`:
 
 Compose + pytest es el mecanismo principal ratificado. No se requiere PowerShell,
 broker Windows ni nuevos servicios auxiliares. B3-B1b.4 no versionado fue retirado.
-El camino de integración descartable y la adaptación pendiente se describen en
+El camino de integración descartable y sus límites se describen en
 `docs/development.md`; el PostgreSQL persistente del Compose raíz NO es un fixture.
 
-B6 prepara el Compose independiente, sus jobs y pruebas reales en
+B6 dispone del Compose independiente, sus jobs y pruebas reales en
 `integration/compose.yaml`. Procedimiento completo en `docs/b6-integration.md`.
-La implementación se validó offline; PostgreSQL/E2E siguen pendientes de ejecución
-real. Las imágenes locales `postgres:17` y `python:3.12-slim` fueron verificadas
-por el usuario en Docker Desktop. El build instala `.[dev]` desde pyproject.toml
+**Estado: aprobado con pendientes.** El usuario confirmó en Docker Desktop
+PostgreSQL 17.12 healthy, setup correcto, Identity healthy y **10 passed in 3.00s**
+(5 persistencia, 1 autenticación y 4 funcionales), con limpieza de los cinco
+contenedores, cuatro volúmenes y una red. La última suite offline previa a la
+consolidación documental fue **949 passed** con Ruff/formato/pip check correctos.
+Proyecto, ID de imagen, procedencia y cobertura exacta constan en el estado vigente
+de `docs/b6-integration.md`; OpenCode no ejecutó Docker. Los negativos SQL reales
+de la cuenta de aplicación están probados, pero la matriz de rechazo del
+coordinador ante grants indebidos, secuencias, membresías/PUBLIC, propiedad ajena
+y marcadores manipulados sigue pendiente. No se declara cierre exhaustivo.
+El build instala `.[dev]` desde pyproject.toml
 (requiere conectividad a PyPI); no se necesita wheelhouse. El procedimiento
 PowerShell usa Docker nativo; Bash/WSL es opcional. No usar el Compose raíz.
 
@@ -101,11 +109,13 @@ técnica automática; el registro generado se contrasta con su operación contra
 Login, perfil, JWT RS256, JWKS y dependencias de autorización por roles están
 implementados en B5. El alta privilegiada sigue fuera de este BUILD.
 Los modelos y migraciones B2/B3 se conservan sin modificar. El rollback efectivo,
-round-trip y concurrencia PostgreSQL tienen cinco casos preparados en
+round-trip y concurrencia PostgreSQL tienen cinco casos ejecutados en
 `integration/persistence_cases.py`; B5 agrega un caso en
 `integration/authentication_cases.py`. B6 enlaza la fixture al Compose descartable
-inspeccionado; fuera de ese entorno falla cerrada. Hay tres casos adicionales de
-catálogo/HTTP real en `integration/functional_cases.py`. Su ejecución real sigue
-pendiente; la colección explícita es offline;
-no ejecutar esos casos contra
-bases compartidas. Las pruebas ordinarias no los incluyen ni los presentan aprobados.
+inspeccionado; fuera de ese entorno falla cerrada. Hay cuatro casos adicionales de
+catálogo/permisos/HTTP real en `integration/functional_cases.py`. Los diez casos
+pasaron en el baseline comunicado por el usuario; la suite ordinaria no los incluye.
+La colección explícita continúa siendo offline. No ejecutarlos contra bases
+compartidas. OpenSpec y el contrato todavía requieren reconciliación/ratificación
+documental; este resultado no acredita integración HTTP con Event/Sales ni
+autenticación interna o alta privilegiada.

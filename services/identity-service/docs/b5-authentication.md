@@ -119,7 +119,15 @@ adicional y no aplica leeway explícito). Para paridad futura, los cambios míni
 serían endurecer claims/headers y configurar 30 segundos de tolerancia; requieren
 autorización independiente. No se ha probado red/cache/despliegue de Event.
 
-## Integración pendiente
+## Integración — antecedente B5 y actualización B6
+
+**Actualización vigente:** el usuario confirmó la ejecución Docker Desktop B6 con
+PostgreSQL 17.12, setup correcto, Identity healthy y **10 passed in 3.00s**, incluido
+el caso de autenticación de este archivo. B6 queda **aprobado con pendientes**;
+los negativos completos del coordinador y la integración HTTP/cache con Event/Sales
+no se declaran validados. Proyecto, imagen y cobertura están en b6-integration.md.
+OpenCode no ejecutó Docker. El texto y los resultados B5 siguientes se conservan
+como antecedentes de aquella etapa, antes de disponer de la fixture B6.
 
 `integration/authentication_cases.py` prepara el caso PostgreSQL de credenciales,
 login HTTP, perfil actualizado y usuario eliminado. Reutiliza fixture bloqueada

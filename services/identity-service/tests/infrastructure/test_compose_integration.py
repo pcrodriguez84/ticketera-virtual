@@ -371,6 +371,32 @@ def test_entrypoints_sanitize_failures(monkeypatch, capsys):
     assert secret not in captured.out + captured.err
 
 
+@pytest.mark.parametrize("known", [False, True])
+def test_runtime_migration_diagnostic_is_allowlisted(monkeypatch, capsys, known):
+    secret = "synthetic-dsn-private-key-password"
+    monkeypatch.setattr(runtime.sys, "argv", ["runtime", "setup"])
+
+    def fail():
+        try:
+            raise RuntimeError(secret)
+        except RuntimeError:
+            raise runtime.OnlineMigrationError(
+                "Migration role privileges rejected" if known else secret,
+                failed_checks=("foreign_column_write", secret),
+            ) from None
+
+    monkeypatch.setattr(runtime, "setup", fail)
+    assert runtime.main() == 1
+    captured = capsys.readouterr()
+    assert secret not in captured.out + captured.err
+    diagnostic = json.loads(captured.err.splitlines()[0])
+    assert diagnostic == {
+        "code": "PRIVILEGE_POLICY_REJECTED" if known else "MIGRATION_REJECTED",
+        "failed_checks": ["foreign_column_write"],
+    }
+    assert "details suppressed" in captured.err
+
+
 def test_native_compose_lifecycle_and_offline_build():
     compose = (ROOT / "integration/compose.yaml").read_text()
     launch = (ROOT / "integration/run_compose.sh").read_text()
@@ -554,6 +580,9 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
     monkeypatch.setattr(runtime, "run_migration", migration)
     monkeypatch.setattr(runtime, "catalog_snapshot", lambda conn: ("stable",))
     monkeypatch.setattr(
+        runtime, "validate_identity_storage", lambda conn: {"catalog_checked": True}
+    )
+    monkeypatch.setattr(
         runtime, "validate_catalog", lambda conn: events.append("catalog")
     )
     monkeypatch.setattr(runtime, "check_server", lambda *args: events.append("server"))
@@ -579,3 +608,51 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
             runtime.MigrationOperation.UPGRADE,
         ]
         assert events.index("privileges") < events.index("ready")
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [None, "table", "owner", "null-owner", "version", "foreign", "toast", "index"],
+)
+def test_storage_metadata_validation_is_read_only_and_fails_closed(mutation):
+    # Synthetic result rows test validation, never real PostgreSQL catalogs.
+    tables = [
+        ("alembic_version", "r", True, 1),
+        ("user_roles", "r", True, 2),
+        ("users", "r", True, 3),
+    ]
+    versions = [("identity",)]
+    auxiliaries = [(20, 2, "t"), (21, 2, "i"), (30, 3, "t"), (31, 3, "i")]
+    foreign = [(20,), (21,), (30,), (31,)]
+    if mutation == "table":
+        tables.append(("unexpected-sensitive-name", "r", True, 4))
+    elif mutation in ("owner", "null-owner"):
+        tables[2] = ("users", "r", None if mutation == "null-owner" else False, 3)
+    elif mutation == "version":
+        versions.append(("public",))
+    elif mutation == "foreign":
+        foreign.append((99,))
+    elif mutation in ("toast", "index"):
+        auxiliaries.pop(0 if mutation == "toast" else 1)
+        foreign = [(row[0],) for row in auxiliaries]
+    results = iter([tables, versions, auxiliaries, foreign])
+    statements = []
+
+    def execute(statement):
+        statements.append(str(statement))
+        return SimpleNamespace(all=lambda: next(results))
+
+    connection = SimpleNamespace(execute=execute)
+    if mutation is None:
+        assert runtime.validate_identity_storage(connection) == {
+            "identity_tables": 3,
+            "version_in_identity": True,
+            "toast_tables": 2,
+            "toast_indexes": 2,
+            "unexpected_foreign_owned_relations": 0,
+        }
+    else:
+        with pytest.raises(RuntimeError) as error:
+            runtime.validate_identity_storage(connection)
+        assert "unexpected-sensitive-name" not in str(error.value)
+    assert all(sql.lstrip().startswith(("SELECT", "WITH")) for sql in statements)

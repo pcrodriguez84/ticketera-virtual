@@ -1,6 +1,164 @@
-# B6 — Preparación final para Docker Desktop / PowerShell
+# B6 — Integración operativa y consolidación de evidencias
 
-## Estado de evidencia
+## Estado vigente — aprobado con pendientes
+
+El baseline operativo de Identity Service B6 fue validado por el usuario mediante
+Docker Desktop. Se aprueba con pendientes: **no está completamente validada la
+matriz de seguridad del coordinador**. Esta sección prevalece sobre los estados
+de preparación y los pendientes históricos de los intentos anteriores.
+
+### Ejecución real confirmada por el usuario
+
+| Evidencia | Resultado |
+| --- | --- |
+| Rama / HEAD base | feature/identity-service / 73409e2 |
+| Código probado | Cambios B6 posteriores al respaldo, todavía sin commit |
+| Proyecto descartable | `identity-b6-33047b1590514e66bf18ed971e62bad5` |
+| Imagen utilizada (ID comunicado) | `sha256:e5c6a29b31d61a2c86d17b67fe6d0f2c657325b43fbbd63a71ec029e52cda0c0` |
+| prepare | healthy |
+| PostgreSQL | 17.12, healthy |
+| setup | Completado correctamente |
+| identity | healthy |
+| tests | exit code 0 |
+| persistence_cases.py | 5 passed |
+| authentication_cases.py | 1 passed |
+| functional_cases.py | 4 passed |
+| Total PostgreSQL/HTTP | **10 passed in 3.00s** |
+| Limpieza | Cinco contenedores, cuatro volúmenes y una red aislada eliminados |
+
+Procedencia: resultado confirmado por el usuario en la conversación de cierre;
+OpenCode no ejecutó ni inspeccionó Docker. No se adjuntaron aquí logs completos,
+fecha/hora de la corrida, listado final de dependencias de la imagen ni valores
+del JSON de metadatos. No se reconstruyen ni inventan esos datos. El ID identifica
+la imagen comunicada; no es un digest de distribución remoto ni una prueba por
+sí solo del contenido de su fuente. 73409e2 es la base, no contiene estas
+correcciones sin confirmar. Conservar la salida sanitizada original si está
+disponible y vincular este registro al futuro commit consolidado.
+
+### Cobertura PostgreSQL/HTTP real de los diez casos
+
+| Archivo / caso | Evidencia que exige el caso aprobado |
+| --- | --- |
+| persistence: repository_round_trip_roles_and_email | Persistencia UUID/email/roles/fecha y búsqueda normalizada; ADMIN y combinaciones explícitas sin jerarquía |
+| persistence: role_failure_rolls_back_user_on_fresh_connection | CHECK de rol inválido y ausencia de usuario parcial desde otra unidad de trabajo |
+| persistence: registration_hash_and_uniqueness | CUSTOMER, hash persistido verificable y conflicto de email equivalente |
+| persistence: concurrent_normalized_email_has_one_winner | Dos creaciones concurrentes: un éxito y un conflicto |
+| persistence: registration_http_contract_with_postgres | HTTP 201/409 y correspondencia del usuario con PostgreSQL |
+| authentication: postgresql_credentials_login_and_current_profile | Credenciales, login HTTP, perfil actualizado y 401 tras eliminar usuario |
+| functional: application_sql_permissions_and_decoy_isolation | SELECT/INSERT propios, 18 operaciones negativas 42501 y comparación de señuelos antes/después del caso |
+| functional: catalog_permissions_and_real_constraints | Catálogo/tipos/permisos y fallos de PK/UNIQUE/FK/CHECK/NOT NULL, SQLSTATE 23505/23503/23514/23502 |
+| functional: http_end_to_end | Health, registro, hash, login, JWT RS256 verificado con JWKS HTTP, perfil, 401/409/422 y correlación |
+| functional: http_concurrent_normalized_email | HTTP concurrente 201/409, una cuenta y un rol CUSTOMER |
+
+Los nombres de la tabla omiten el prefijo test_. Los diez casos no equivalen a
+diez aserciones: varios agrupan verificaciones. Las 18 operaciones negativas usan
+la cuenta de **aplicación**, no un migrador deliberadamente sobreprivilegiado:
+seis sobre identity (UPDATE/DELETE de usuarios y roles, TRUNCATE, CREATE TABLE) y
+seis en cada señuelo events/sales (SELECT de probe y alembic_version, INSERT,
+UPDATE, DELETE y CREATE TABLE). Cada intento tiene su propia transacción con
+rollback. La comparación acredita los metadatos/datos consultados en ese caso,
+no una auditoría exhaustiva de toda la ejecución.
+
+Setup exige upgrade/current/check/upgrade, catálogo/revisión estables, ubicación
+de identity.alembic_version, tablas propias, propietarios, vínculos TOAST e índices
+y ausencia de relaciones propias ajenas no justificadas antes de dar paso a la
+API. Su éxito respalda ese baseline conforme al código actual; no se atribuyen
+valores exactos a líneas de metadatos no aportadas. El nuevo éxito no identifica
+retrospectivamente los OIDs causantes de fallos de corridas ya eliminadas.
+
+### Evidencia offline y límites de cobertura
+
+Última ejecución offline completa previa a esta consolidación documental:
+**949 passed**, sin fallos ni skips, una advertencia Starlette/httpx. Ruff check,
+formato (**83 archivos**), pip check y git diff --check correctos. Son resultados
+registrados de la corrección TOAST; no una nueva ejecución durante la edición
+documental. Los controles repetidos en esta consolidación se registran aparte.
+
+| Nivel | Alcance |
+| --- | --- |
+| Validado con PostgreSQL real | Los diez casos anteriores y el baseline de setup; permisos negativos de aplicación y almacenamiento propio |
+| Validado offline | Regresiones de estructura SQL, diagnóstico sin secretos, NULL/missing/tipos inesperados, bloqueo de Alembic/rollback ante señales simuladas; dominio, API y seguridad JWT de la suite ordinaria |
+| Pendiente real del coordinador | Grants indebidos de tabla y columna (INSERT/UPDATE/REFERENCES y MAINTAIN), PUBLIC, membresías/herencia, secuencia ajena sin grants y con USAGE/UPDATE, propiedad ajena real y marcador inválido/ausente/propietario incorrecto |
+
+Los escenarios de integration/test_postgres_privileges.py y la matriz histórica
+B3 no forman parte de los diez casos Compose ejecutados. No se declaran
+aprobados por existir código o por pasar dobles offline. Tampoco se acreditan
+negativos manipulados de vínculos TOAST ni de escrituras no nativas en pg_settings
+con una corrida baseline positiva. La PK compuesta de roles está declarada e
+inspeccionada, pero un INSERT duplicado concreto de roles no está entre los diez
+casos. Conservar estos límites hasta obtener evidencia real específica.
+
+Hallazgos de auditoría que permanecen abiertos: **R-01**, negativos reales del
+coordinador, y **R-04**, conservar el error original si también falla la comparación
+de señuelos ejecutada en finally. R-04 es una mejora diagnóstica no bloqueante;
+no se modifica ese comportamiento en las correcciones finales R-02/R-03.
+
+### Consistencia contractual y coordinación pendiente
+
+B6 no altera las cuatro operaciones ni los DTO/estados del contrato
+docs/api/identity-openapi.yaml. Health sigue siendo técnico y no readiness.
+JWT/JWKS reales del emisor fueron probados; integración HTTP/cache con Event o
+Sales, credenciales internas y provisión privilegiada no quedan aprobadas por B6.
+
+El YAML continúa en 0.1.0-propuesta; no se atribuye ratificación grupal. OpenSpec
+authentication/design/tasks conserva casillas pendientes y decisiones de hash,
+claims/TTL/claves y /me descritas como no resueltas, aunque B5 documenta decisiones
+posteriores y existe implementación. La reconciliación de esas afirmaciones y de
+la trazabilidad S01–S36 requiere coordinación y autorización posterior. No se
+modifican OpenSpec ni contratos en esta consolidación y no se marca la integración
+de servicios ajenos como completada. El almacenamiento TOAST es dependencia
+interna de tablas propias, no acceso de negocio a datos ajenos.
+
+### Consolidación para revisión
+
+Se propone un único commit:
+`fix(identity): consolidar seguridad de migraciones y validacion operativa B6`.
+Debe incluir los cambios B6 acumulados y esta documentación, manteniendo explícito
+el estado aprobado con pendientes. No hay autorización de staging, commit o push
+en este BUILD. Los negativos pendientes impiden declarar cierre exhaustivo de
+seguridad, no impiden respaldar honestamente el baseline validado.
+
+### Controles de esta consolidación documental
+
+- Solo se editaron seis documentos de Identity (incluida la aclaración B5).
+- Los hashes Git de contenido de los cinco archivos de código/pruebas pendientes
+  coinciden antes y después de esta pasada; se preservan las correcciones B6.
+- Ruff check correcto; Ruff format --check: **83 archivos conformes**; pip check
+  sin dependencias rotas; git diff --check correcto.
+- Comprobación offline de fences Markdown, IDs/resultados del estado vigente y
+  búsqueda de patrones de secretos en líneas documentales agregadas: correcta.
+  Los IDs de imagen/proyecto son metadatos públicos, no credenciales.
+- No se repitió pytest: no cambiaron fuentes/pruebas y no se encontraron tests que
+  lean estos documentos. **949 passed** conserva su procedencia anterior.
+- No se modificaron Event/Sales, modelos, migraciones históricas, Compose raíz,
+  OpenSpec ni contratos. No se ejecutaron Docker, git add, commit o push.
+
+### Correcciones finales de revisión R-02 y R-03
+
+R-02: la prueba de códigos diagnósticos usa once pares literales independientes
+del diccionario productivo y exige cardinalidad once. Comprueba los códigos y
+failed_checks exactos; una adición, eliminación o sustitución sin actualizar el
+contrato de prueba provoca fallo. No cambian OnlineMigrationError ni su política.
+R-03: los pendientes de la revisión TLS se identifican localmente como históricos
+y enlazan al estado vigente; los comandos operativos permanecen intactos.
+
+Validación nueva de este BUILD: **228 passed** focalizadas y **949 passed** en
+suite offline completa (421,39 segundos), sin fallos ni skips; una advertencia
+preexistente Starlette/httpx. Ruff check correcto, **83 archivos conformes**,
+pip check sin dependencias rotas y git diff --check correcto. Solo se editaron
+la prueba indicada y este documento, preservando los demás cambios B6.
+Los **10 passed in 3.00s** PostgreSQL/HTTP siguen correspondiendo a la ejecución
+Docker anterior del usuario; no se ejecutó una nueva integración. R-01 y R-04
+permanecen pendientes. No se realizó staging, commit ni push.
+
+## Historial de preparación y ejecuciones anteriores
+
+Las secciones históricas siguientes conservan evidencias parciales, errores y
+pendientes tal como se registraron. No sustituyen el estado vigente anterior.
+El procedimiento PowerShell permanece como guía de reproducción; un nuevo run
+requiere proyecto propio nuevo y las mismas inspecciones y limpieza.
+
+### Estado inicial de evidencia (histórico)
 
 Base: `feature/identity-service`, HEAD `d9b5ea7269030dadbfa4b544660aadd5ed4f57f7`.
 Al iniciar esta revisión había 17 archivos pendientes, 883 pruebas offline y 46
@@ -83,19 +241,22 @@ contenidos: un generador one-shot podría perderlos entre jobs. No tiene red/API
 es un broker. Los procesos de aplicación/pruebas usan UID 10001, rootfs read-only,
 capabilities eliminadas y no-new-privileges. La imagen PostgreSQL usa su entrypoint
 oficial para preparar PGDATA y cambiar a su UID propio. Esa interacción y los
-permisos efectivos aún necesitan validación Docker Desktop real.
+permisos efectivos fueron ejercitados en el baseline exitoso comunicado; sus
+negativos exhaustivos siguen pendientes según la matriz vigente.
 
 La frontera de confianza es el operador local, el Compose revisado y su daemon;
 no un JSON/flag de autorización. No se aceptan DSN externos. Las guardas dentro
 del contenedor exigen mounts tmpfs, endpoint fijo y cuentas/base del run. Un run
 parcial no se adopta: limpiar y generar nuevo GUID.
 
-## Migraciones y nueve casos reales
+## Migraciones y diez casos reales
 
 Se comparte el constructor SQL B3 sin fabricar manifiestos de recursos. Se crean
 administrador, migrador, aplicación y pruebas separados. El migrador es dueño de
 identity sin privilegios administrativos; la aplicación recibe SELECT/INSERT y
-las pruebas añaden UPDATE/DELETE sobre datos sintéticos. Se conservan marcador,
+las pruebas añaden UPDATE/DELETE sobre datos sintéticos y lectura explícita de los
+señuelos locales events/sales para comparar objetos y datos antes/después. La cuenta
+de aplicación no recibe permisos sobre esos señuelos. Se conservan marcador,
 controles de destino/versión/permisos/transacción y el coordinador `run_migration`.
 
 UPGRADE → CURRENT → CHECK → UPGRADE, con comparación de catálogo/revisión tras
@@ -105,7 +266,11 @@ Los señuelos B3 events/sales se crean únicamente dentro de esta base descartab
 sin contactar servicios o datos de otros integrantes. El runner histórico B3
 permanece cerrado y su matriz completa no se declara ejecutada.
 
-Los nueve casos conservan los nombres y objetivos B4/B5/B6. Los dos casos HTTP
+Los nueve casos originales conservan sus nombres y objetivos B4/B5/B6; un décimo
+acredita permisos SQL con la cuenta de aplicación, rechazos 42501 en transacciones
+independientes y señuelos intactos mediante una cuenta observadora de solo lectura
+sobre esos objetos. El E2E carga roles explícitamente con selectinload, conservando
+lazy="raise" en el modelo. Los dos casos HTTP
 B4/B5 pasan ahora por Uvicorn real (se retiraron TestClient/overrides). El rollback
 inyecta un rol inválido mediante un evento en una sesión ORM real de pruebas;
 PostgreSQL ejecuta el CHECK y el repositorio/UoW reales revierten la transacción.
@@ -157,7 +322,7 @@ if ($LASTEXITCODE -ne 0) { throw 'No se pudieron obtener versiones instaladas' }
 ```
 
 Este `docker run` solo lista paquetes, sin mounts/credenciales/base de datos. No es
-una ejecución de los nueve casos. Compartir ese listado junto con el resultado
+una ejecución de los diez casos actuales. Compartir ese listado junto con el resultado
 final; PyJWT/cryptography deben seguir en 2.15.1/48.0.1.
 
 #### Construcción detrás de una CA corporativa (TLS)
@@ -206,8 +371,10 @@ Al rotar la CA, añadir `--no-cache` si se necesita repetir un RUN que ya había
 terminado: el contenido de secrets no participa en la clave de caché BuildKit.
 No hace falta para invalidar el paso fallido de esta primera construcción.
 
-Este nuevo intento sigue pendiente de ejecución por el usuario. OpenCode no
-descargó paquetes ni recibió/versionó el certificado corporativo.
+**Antecedente del primer fallo TLS:** en aquella revisión, el reintento con CA
+seguía pendiente de ejecución por el usuario. El baseline posterior y sus límites
+constan en [Estado vigente — aprobado con pendientes](#estado-vigente--aprobado-con-pendientes).
+OpenCode no descargó paquetes ni recibió/versionó el certificado corporativo.
 
 ### C. Proyecto nuevo y validación Compose
 
@@ -250,20 +417,59 @@ try {
     $NetworkIds = @(docker network ls -q --filter "label=com.docker.compose.project=$($env:IDENTITY_B6_PROJECT)")
     if ($LASTEXITCODE -ne 0 -or $NetworkIds.Count -ne 1) { throw 'Se esperaba una sola red B6' }
     $Network = docker network inspect $NetworkIds[0] | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or -not $Network[0].Internal -or $Network[0].Driver -ne 'bridge') { throw 'La red B6 debe ser bridge interna' }
+    if ($LASTEXITCODE -ne 0 -or -not $Network[0].Internal -or $Network[0].Driver -ne 'bridge' -or
+        $Network[0].Name -ne "$($env:IDENTITY_B6_PROJECT)_isolated" -or
+        $Network[0].Labels.'com.docker.compose.project' -ne $env:IDENTITY_B6_PROJECT) { throw 'La red B6 debe ser bridge interna propia' }
+    $FullIds = @($Containers | ForEach-Object { $_.Id })
+    foreach ($participant in $Network[0].Containers.PSObject.Properties.Name) {
+        if ($participant -notin $FullIds) { throw 'Participante ajeno en la red B6' }
+    }
     $VolumeNames = @('admin', 'application', 'testing', 'keys') | ForEach-Object { "$($env:IDENTITY_B6_PROJECT)_$_" }
+    $ActualVolumes = @(docker volume ls -q --filter "label=com.docker.compose.project=$($env:IDENTITY_B6_PROJECT)")
+    if ($LASTEXITCODE -ne 0 -or @(Compare-Object $VolumeNames $ActualVolumes).Count -ne 0) { throw 'Conjunto de volumenes B6 inesperado' }
     $Volumes = docker volume inspect @VolumeNames | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Fallo inspeccion de volumenes B6' }
     foreach ($v in $Volumes) {
         if ($v.Labels.'com.docker.compose.project' -ne $env:IDENTITY_B6_PROJECT -or
+            $v.Labels.'com.docker.compose.volume' -notin @('admin', 'application', 'testing', 'keys') -or
             $v.Driver -ne 'local' -or $v.Options.type -ne 'tmpfs' -or $v.Options.device -ne 'tmpfs' -or
             $v.Options.o -ne 'size=2m,uid=10001,gid=10001,mode=0755') { throw 'Volumen no efimero o ajeno a B6' }
     }
+    $ExpectedServices = @('prepare', 'postgres-integration', 'setup', 'identity', 'tests')
+    $SeenServices = @($Containers | ForEach-Object { $_.Config.Labels.'com.docker.compose.service' })
+    if (@(Compare-Object $ExpectedServices $SeenServices).Count -ne 0) { throw 'Servicios B6 inesperados o duplicados' }
+    # Values indicate read-only mounts, matching check_compose.SECRET_MOUNTS.
+    $ExpectedMounts = @{
+        'prepare' = @{admin=$false; application=$false; testing=$false; keys=$false}
+        'postgres-integration' = @{admin=$true}
+        'setup' = @{admin=$true; application=$true; testing=$false}
+        'identity' = @{application=$true; keys=$true}
+        'tests' = @{application=$true; testing=$true}
+    }
     foreach ($c in $Containers) {
         if ($c.Config.Labels.'com.docker.compose.project' -ne $env:IDENTITY_B6_PROJECT -or $c.State.Running -or $c.HostConfig.Privileged) { throw 'Contenedor ajeno, activo o privilegiado' }
+        if (@($c.HostConfig.CapAdd).Count -gt 0 -and $null -ne $c.HostConfig.CapAdd) { throw 'Capabilities adicionales prohibidas' }
+        if ($c.HostConfig.PidMode -eq 'host' -or $c.HostConfig.IpcMode -eq 'host') { throw 'Namespaces host prohibidos' }
         if ($null -ne $c.HostConfig.PortBindings -and @($c.HostConfig.PortBindings.PSObject.Properties).Count -gt 0) { throw 'No se permiten puertos publicados' }
         if (@($c.Mounts | Where-Object { $_.Type -eq 'bind' }).Count -ne 0) { throw 'No se permiten bind mounts host' }
         $Service = $c.Config.Labels.'com.docker.compose.service'
+        if ($Service -notin $ExpectedServices) { throw 'Servicio ajeno' }
+        $ActualMounts = @{}
+        foreach ($mount in $c.Mounts) {
+            if ($mount.Type -eq 'tmpfs') {
+                if ($mount.Destination -notin @('/tmp', '/var/lib/postgresql/data')) { throw 'tmpfs inesperado' }
+                continue
+            }
+            $Prefix = "$($env:IDENTITY_B6_PROJECT)_"
+            if ($mount.Type -ne 'volume' -or -not $mount.Name.StartsWith($Prefix)) { throw 'Mount persistente o ajeno' }
+            $Key = $mount.Name.Substring($Prefix.Length)
+            if (-not $ExpectedMounts[$Service].ContainsKey($Key) -or
+                $mount.Destination -ne "/run/identity-$Key" -or
+                (-not $mount.RW) -ne $ExpectedMounts[$Service][$Key] -or
+                $ActualMounts.ContainsKey($Key)) { throw 'Separacion de secretos incorrecta' }
+            $ActualMounts[$Key] = -not $mount.RW
+        }
+        if ($ActualMounts.Count -ne $ExpectedMounts[$Service].Count) { throw 'Faltan mounts B6' }
         $ExpectedImage = if ($Service -eq 'postgres-integration') { $PgId } else { $B6ImageId }
         if ($c.Image -ne $ExpectedImage) { throw 'Imagen distinta de la inspeccionada' }
         if ($Service -eq 'prepare') {
@@ -272,7 +478,9 @@ try {
         if ($Service -eq 'postgres-integration') {
             if ($c.HostConfig.Tmpfs.PSObject.Properties.Name -notcontains '/var/lib/postgresql/data') { throw 'PGDATA no es tmpfs' }
             if (@($c.Mounts | Where-Object { $_.Destination -eq '/var/lib/postgresql/data' -and $_.Type -ne 'tmpfs' }).Count -gt 0) { throw 'PGDATA persistente/anonimo no permitido' }
-        } elseif ($c.Config.User -ne '10001:10001' -or -not $c.HostConfig.ReadonlyRootfs) { throw 'Permisos de job inesperados' }
+        } elseif ($c.Config.User -ne '10001:10001' -or -not $c.HostConfig.ReadonlyRootfs -or
+            'ALL' -notin $c.HostConfig.CapDrop -or
+            'no-new-privileges:true' -notin $c.HostConfig.SecurityOpt) { throw 'Permisos de job inesperados' }
     }
     docker compose @ComposeArgs up -d --no-recreate --no-build --pull never --wait --wait-timeout 180 identity
     if ($LASTEXITCODE -ne 0) { throw 'Fallo arranque/health de B6' }
@@ -295,8 +503,8 @@ try {
 }
 ```
 
-Resultado esperado, **todavía no obtenido**: setup exit 0, Identity healthy,
-`9 passed`, tests exit 0 y cero recursos restantes. No repetir `up` sobre los
+Resultado de referencia, **obtenido en el baseline vigente**: setup exit 0, Identity healthy,
+`10 passed`, tests exit 0 y cero recursos restantes. No repetir `up` sobre los
 secretos parcialmente preparados; volver al bloque C para un GUID nuevo.
 
 ### E. Diagnóstico y limpieza excepcional
@@ -331,20 +539,22 @@ Si ya existe un terminal Linux/WSL con Docker y Python 3, permanece disponible
 variables IDENTITY_B6_* definidas. Usa un inspector local Python estándar y la
 misma configuración/env-file; no hace falta para PowerShell y no se instala WSL.
 
-## Riesgos pendientes de ejecución real
+## Riesgos pendientes tras el primer fallo TLS (histórico)
 
-El usuario intentó el primer build: base y COPY funcionaron, pero pip falló por TLS.
-No se completó la imagen. El reintento con CA BuildKit, parser Compose 5.7.0,
-entrypoint PostgreSQL, healthchecks, mounts tmpfs, permisos SQL, Alembic y HTTP de
-Uvicorn siguen pendientes. La revisión es estática y las pruebas offline no
-sustituyen esas comprobaciones. Si aparece un
+En aquel primer intento, base y COPY funcionaron, pero pip falló por TLS y no se
+completó la imagen. En ese momento estaban pendientes el reintento con CA BuildKit,
+parser Compose 5.7.0, entrypoint PostgreSQL, healthchecks, mounts tmpfs, permisos
+SQL, Alembic y HTTP de Uvicorn. Es un estado anterior al baseline exitoso comunicado;
+ver [Estado vigente — aprobado con pendientes](#estado-vigente--aprobado-con-pendientes).
+La revisión de aquella pasada fue estática y sus pruebas offline no sustituían
+esas comprobaciones. Para cualquier ejecución nueva, si aparece un
 fallo real, revisar su fase con la salida sanitizada antes de ajustar el código;
 no debilitar restricciones, usar bases compartidas o falsear un resultado aprobado.
 
 No se modifica Event, Sales, Compose raíz, devcontainer, OpenAPI/OpenSpec,
 migraciones históricas ni funcionalidades productivas de Identity.
 
-## Resultados de esta revisión
+## Resultados de la revisión TLS (históricos)
 
 | Control offline ejecutado en OpenCode | Resultado |
 | --- | --- |
@@ -368,7 +578,246 @@ conservando raíces públicas, CERT_REQUIRED y comprobación de hostname. Se
 reejecutaron las 52 pruebas B6 y controles de calidad. No se repitió la regresión
 completa porque solo cambiaron Dockerfile, documentación y esas pruebas.
 
-No se ejecutaron PowerShell, parser Compose, build, PostgreSQL ni Uvicorn real
-desde OpenCode. No se instalaron/descargaron dependencias o imágenes. Los nueve
-casos reales siguen pendientes hasta que el usuario complete el procedimiento
-Docker Desktop y comparta sus resultados.
+En aquella revisión no se ejecutaron PowerShell, parser Compose, build,
+PostgreSQL ni Uvicorn real desde OpenCode. No se instalaron/descargaron dependencias
+o imágenes. Los casos reales estaban pendientes de ejecución por el usuario;
+el resultado posterior es **10 passed in 3.00s**, registrado en
+[Estado vigente — aprobado con pendientes](#estado-vigente--aprobado-con-pendientes).
+
+## BUILD B6 A1–A3 — validación offline posterior al respaldo 73409e2
+
+Cambios limitados a este documento, functional_cases.py y compose_runtime.py:
+carga explícita de roles, caso real de permisos/aislamiento y observación de
+señuelos con permisos SELECT exclusivos de la cuenta de pruebas. El procedimiento
+PowerShell ahora comprueba el conjunto exacto de servicios/volúmenes, imágenes,
+red propia sin participantes ajenos, mounts separados y privilegios de los jobs
+antes de arrancar. PostgreSQL conserva el usuario/entrypoint oficial; la exigencia
+UID/GID 10001 y rootfs read-only corresponde a los cuatro jobs, no al servidor.
+
+Validación de esta pasada:
+
+- Suite ordinaria completa: **889 passed**, una advertencia Starlette/httpx,
+  sin fallos ni skips. El primer intento excedió 120 segundos; la repetición
+  completa con plazo ampliado terminó en 472,32 segundos.
+- Colección explícita: **10 casos reales**, sin ejecutarlos.
+- Ruff check: correcto; Ruff format --check: **83 archivos conformes**.
+- pip check: sin dependencias rotas; bash -n integration/run_compose.sh y
+  git diff --check: correctos.
+- PowerShell/pwsh no está disponible en este entorno; la revisión del bloque
+  es estática, no una validación de parser ni del motor Docker.
+
+Los resultados anteriores se conservan como antecedentes históricos. No declarar
+PostgreSQL, E2E, mounts o aislamiento operativo aprobados hasta ejecutar los diez
+casos mediante Docker Desktop. No hay cambios de modelos, migraciones, API ni
+OpenSpec en A1–A3; no se realizó commit o push.
+
+## Corrección SQL posterior a la primera ejecución operativa B6
+
+Evidencia comunicada por el usuario: Compose creó cinco contenedores, prepare y
+PostgreSQL 17.12 quedaron healthy, setup terminó con exit 1 después de anunciar
+`Alembic upgrade`, Identity no arrancó y tests no se ejecutó. La limpieza
+descartable terminó correctamente. PostgreSQL informó:
+`ERROR: "marker_pkey" is not a sequence`.
+
+La comprobación `_PRIVILEGES_SQL` del coordinador migration_online.py recibía OIDs
+de pg_class y confiaba en `AND c.relkind = 'S'` para proteger
+has_sequence_privilege. PostgreSQL puede reordenar predicados: el índice de la
+PK del marcador no es una secuencia. El anuncio de upgrade precede a la llamada
+run_migration; su verificación de destino ocurre antes de command.upgrade, y se
+repite al entrar en env.py. No es necesario modificar bootstrap, marcador,
+modelos ni revisión histórica para corregir este guard.
+
+Se protege exclusivamente esa llamada mediante CASE WHEN relkind = 'S', con
+ELSE false. Permanecen la exclusión de identity, USAGE,UPDATE, el alias
+foreign_sequence_write y su rechazo en _FORBIDDEN_PRIVILEGES. No se ignoran
+excepciones ni se eliminan comprobaciones de seguridad.
+
+Las regresiones offline comprueban la estructura protegida y el bloqueo de las
+cuatro operaciones Alembic ante una señal de secuencias True o None, con rollback
+y sin ejecutar comandos Alembic. Son comprobaciones estructurales y de flujo con
+dobles; no acreditan evaluación del SQL ni semántica ACL en PostgreSQL.
+
+Se evaluó añadir una regresión de secuencias a functional_cases.py: las cuentas
+application/testing carecen de CREATE sobre esquemas y de TEMP sobre la base.
+La cuenta testing solo observa los señuelos; no es administradora. Crear una
+secuencia ajena y conceder/revocar USAGE y UPDATE requiere preparar la fixture
+con una conexión autorizada para DDL/GRANT. No se amplían esos permisos ni se
+añaden estructuras de base de datos en esta corrección mínima. Se conservan los
+diez casos reales A1–A3. Su setup ya ejecuta la consulta completa con los índices
+PK del marcador presentes; debe superar upgrade/current/check/upgrade.
+
+Pendiente PostgreSQL: comprobar además una secuencia ajena sin grants (sin falso
+positivo) y grants separados USAGE/UPDATE (rechazo del coordinador), en una
+fixture descartable preparada para ese propósito y con limpieza controlada. Los
+dobles offline no sustituyen esa evidencia ni prueban la elección del optimizador.
+
+Para repetir B6, reconstruir identity-b6 con el código corregido, registrar ID de
+imagen y estado Git probado, generar nuevo GUID/proyecto y ejecutar los bloques
+A–D con inspección y try/finally. No reutilizar la imagen ni los secretos de la
+corrida fallida. La validación PostgreSQL sigue pendiente; B6 no está terminado.
+
+Validación offline de esta corrección:
+
+- Focalizadas del coordinador: **187 passed**.
+- Suite completa: **898 passed**, una advertencia preexistente Starlette/httpx,
+  sin fallos ni skips; 237,96 segundos.
+- Ruff check: correcto; Ruff format --check: **83 archivos conformes**.
+- pip check: sin dependencias rotas; git diff --check: correcto.
+
+No se ejecutaron Docker, Compose, PostgreSQL ni pruebas E2E desde OpenCode.
+Los nueve casos adicionales de la suite ordinaria son una regresión estructural
+y ocho combinaciones de operación/señal del coordinador, no pruebas ACL reales.
+
+## Segundo bloqueo operativo: diagnóstico seguro y política pg_settings
+
+El usuario reconstruyó la imagen con CASE, ID comunicado
+`sha256:dfc58e52dde946b9377c9343813c30a0bf2814d4927e86505771a7ffedca921c`.
+Preflight e inspecciones pasaron; prepare y PostgreSQL 17.12 quedaron healthy.
+Setup volvió a terminar con exit 1 tras anunciar Alembic upgrade, esta vez con
+OnlineMigrationError y sin el error marker_pkey. Identity/tests no arrancaron y
+la limpieza finalizó correctamente. No hay todavía evidencia del flag que causó
+ese rechazo: pg_settings es la hipótesis mejor sustentada, no una causa operativa
+confirmada mediante una consulta a esa corrida.
+
+Evidencia externa: el código fuente oficial PostgreSQL REL_17_STABLE,
+`src/backend/catalog/system_views.sql`, declara
+`GRANT SELECT, UPDATE ON pg_settings TO PUBLIC` y reglas que invocan set_config.
+Fuente: https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/catalog/system_views.sql
+Ese UPDATE nativo permite configuración de sesión sujeta a los controles del
+servidor, no escritura general en catálogos. NOINHERIT no elimina PUBLIC y las
+revocaciones sobre la base/public no revocan este grant de objeto del sistema.
+
+La política ahora exceptúa solo UPDATE del objeto identificado simultáneamente
+por esquema pg_catalog, nombre pg_settings, relkind vista y OID resuelto mediante
+`'pg_catalog.pg_settings'::pg_catalog.regclass`. En esa rama se siguen rechazando
+INSERT/DELETE/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN a nivel tabla e INSERT/REFERENCES
+a nivel columna. El ELSE conserva todas las listas originales, incluido UPDATE.
+No se excluye pg_catalog ni otras vistas u objetos homónimos de esquemas ajenos;
+events, sales, public e identity_fixture continúan bajo control. Se conservan
+propiedad, membresías, permisos de esquema, CASE de secuencias y fail-closed para
+NULL/missing/tipos inesperados. No se modifica ningún ACL del servidor.
+
+OnlineMigrationError incorpora una proyección safe_diagnostic con código fijo y
+lista de nombres internos de verificaciones fallidas, sin sus valores. El runner
+B6 la emite como JSON solo para ese tipo exacto de error y conserva el mensaje
+genérico posterior. Códigos internos:
+
+- PRIVILEGE_POLICY_REJECTED (incluye failed_checks).
+- IDENTITY_MISMATCH, MARKER_READ_FAILED, MARKER_MISMATCH.
+- TRANSACTION_REQUIRED, CONNECTION_NOT_IDLE, DRIVER_NOT_IDLE.
+- PRIVATE_LOGGING_REQUIRED, AUTHORIZATION_REQUIRED, OPERATION_REJECTED,
+  ENVIRONMENT_NOT_ENTERED.
+- MIGRATION_REJECTED para mensajes no reconocidos.
+
+Ejemplo de formato, no resultado obtenido:
+`{"code":"PRIVILEGE_POLICY_REJECTED","failed_checks":["foreign_table_write"]}`.
+No se imprimen texto de excepción, valores ACL, SQL completo, DSN, nonce,
+credenciales, parámetros GUC, entorno ni trazas. El runner no serializa atributos
+arbitrarios de excepciones. Las pruebas comprueban exclusión de secretos incluso
+ante mensajes y nombres de verificaciones desconocidos.
+
+La regresión offline de SQL es estructural; las señales simuladas comprueban
+rechazo y bloqueo de Alembic, no ACL reales. Pendiente en PostgreSQL: confirmar
+UPDATE nativo con la cuenta migradora, capturar códigos/checks del rechazo si
+persiste, comprobar baseline sin falsos positivos y mantener los negativos de
+escritura ajena, PUBLIC/columnas/membresías. Reconstruir imagen, registrar nuevo ID
+y usar proyecto/GUID nuevo; conservar inspección previa y limpieza try/finally.
+B6 sigue pendiente de validación PostgreSQL/HTTP real; no se accedió a Docker
+desde OpenCode en esta corrección.
+
+Validación offline de diagnóstico/política:
+
+- Focalizadas del coordinador y runner B6: **263 passed**.
+- Suite ordinaria completa final: **922 passed**, sin fallos ni skips, una
+  advertencia preexistente Starlette/httpx; 235,16 segundos.
+- Ruff check: correcto; Ruff format --check: **83 archivos conformes**.
+- pip check: sin dependencias rotas; git diff --check: correcto.
+
+Se añadieron 24 casos offline respecto de 898: diez combinaciones de señal/tipo
+para los flags de tabla/columna, un caso de filtrado de datos sensibles, once
+códigos de rechazo y dos salidas del runner. Se ampliaron las dos regresiones
+estructurales de ACL para comprobar exactamente la rama nativa y el ELSE completo.
+Los casos PostgreSQL/HTTP no se ejecutaron. No se realizó commit ni push.
+
+## Propiedad de auxiliares TOAST después del upgrade
+
+Tercera evidencia operativa comunicada por el usuario, imagen
+`sha256:388800712924aac0d31b5712ef878adb8ad98b99e9ffb678dd96a0916bffd5c9`:
+upgrade regresó sin error y al comenzar current el coordinador rechazó
+`PRIVILEGE_POLICY_REJECTED`, failed_checks=[foreign_relation_owner]. La limpieza
+terminó correctamente. No se conocen todavía los OIDs de las relaciones de esa
+corrida: TOAST sigue siendo la hipótesis mejor sustentada, pendiente de confirmación
+en PostgreSQL real mediante la comprobación preparada aquí.
+
+Alembic mantiene version_table_schema=identity y ambas tablas históricas se crean
+con schema explícito. No se cambia env.py, alembic.ini, modelos ni migraciones.
+Las columnas TEXT pueden provocar que PostgreSQL cree tablas TOAST e índices
+en pg_toast, con el propietario de la tabla principal. El control anterior los
+clasificaba como propiedad ajena solo por su namespace físico.
+
+La excepción ahora exige todos los vínculos del catálogo, no nombres/prefijos:
+
+- Tabla principal regular en identity, perteneciente al usuario migrador actual.
+- Tabla auxiliar relkind t en pg_toast, mismo propietario y OID igual a
+  parent.reltoastrelid.
+- Dependencia INTERNAL (`pg_depend.deptype='i'`) de esa tabla TOAST hacia la
+  tabla principal, con classid/refclassid pg_class y subobjetos cero.
+- Para el índice: relkind i en pg_toast, mismo propietario, enlace pg_index hacia
+  esa tabla TOAST, unique/primary/valid/ready/live, claves 1/2 sin expresiones ni
+  predicado y dependencias AUTO (`deptype='a'`) a ambas columnas chunk_id/chunk_seq.
+
+La dependencia del índice no se presupone INTERNAL: el código PostgreSQL 17 de
+index_create registra dependencias AUTO sobre las columnas simples. La tabla
+TOAST sí tiene dependencia INTERNAL hacia su tabla principal. Fuentes:
+https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/catalog/toasting.c
+https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/catalog/index.c
+https://www.postgresql.org/docs/17/storage-toast.html
+
+Solo los OIDs acreditados por ese conjunto quedan fuera del rechazo
+foreign_relation_owner. Todo objeto fuera de identity sin vínculo completo sigue
+rechazado, incluidos índices comunes, auxiliares de tablas ajenas y objetos en
+events/sales/public/identity_fixture. No se excluye globalmente pg_toast ni se
+amplían permisos. Se preservan CASE de secuencias, excepción mínima pg_settings,
+diagnósticos sanitizados y comprobación estricta de booleanos.
+
+### Comprobación real preparada después de la migración
+
+Setup utiliza la conexión migradora ya acreditada y consulta únicamente metadatos:
+después de cada operación, incluida la primera upgrade, comprueba las tres tablas
+propias regulares y su propietario, la ubicación única de alembic_version propia
+en identity, auxiliares TOAST y sus índices y la igualdad entre los OIDs propios
+fuera de identity y el conjunto acreditado por el mismo clasificador de seguridad.
+Para users/user_roles exige tabla TOAST e índice completos.
+
+La fase se anuncia como `B6 setup: verify storage metadata`. Solo si pasa se emite
+`B6 storage metadata:` seguido de contadores y un booleano de claves fijas:
+identity_tables, version_in_identity, toast_tables, toast_indexes y
+unexpected_foreign_owned_relations. Este último debe ser cero: no significa que
+no existan auxiliares propios en pg_toast, sino que no hay propiedad ajena sin
+justificar. No se imprimen nombres arbitrarios, propietarios, OIDs, contenidos,
+DSN ni configuración. No se amplían permisos de aplicación/testing.
+
+La comprobación es parte de setup antes de current, no un nuevo contenedor ni
+un caso HTTP adicional. La batería sigue teniendo diez casos reales. El intento
+de PostgreSQL debe reconstruir imagen, usar GUID nuevo, superar la comprobación
+después de upgrade y completar current/check/upgrade, HTTP y limpieza. Si falla
+un vínculo, se conserva el rechazo; no relajar dependencias para forzar el cierre.
+
+Las pruebas offline del SQL comprueban estructura y vínculos declarados; las
+señales/datos simulados comprueban fail-closed y salida acotada. No reproducen el
+catálogo PostgreSQL ni confirman que TOAST causara el rechazo de la corrida previa.
+
+Validación offline de esta corrección TOAST:
+
+- Focalizadas del coordinador y runner: **290 passed**.
+- Suite ordinaria completa: **949 passed**, sin fallos ni skips; una advertencia
+  preexistente Starlette/httpx, 227,72 segundos.
+- Ruff check: correcto; Ruff format --check: **83 archivos conformes**.
+- pip check: sin dependencias rotas; git diff --check: correcto.
+
+Se agregaron 27 casos offline: tres contratos estructurales de catálogo, dieciséis
+combinaciones de operación/señal de propiedad y ocho escenarios del comprobador
+de metadatos (datos simulados). No se ejecutaron Docker, Compose ni PostgreSQL;
+no se modificaron permisos, modelos, migraciones históricas, Event/Sales u OpenSpec.
+B6 no se declara finalizado y todos los cambios siguen pendientes de revisión,
+sin commit ni push.

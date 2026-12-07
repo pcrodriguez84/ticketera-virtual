@@ -674,22 +674,24 @@ def test_privilege_results_must_be_boolean(
 
 
 @pytest.mark.parametrize(
-    "alias,function,privileges",
+    "alias,function,privileges,native_privileges",
     [
         (
             "foreign_table_write",
             "has_table_privilege",
             "INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN",
+            "INSERT,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN",
         ),
         (
             "foreign_column_write",
             "has_any_column_privilege",
             "INSERT,UPDATE,REFERENCES",
+            "INSERT,REFERENCES",
         ),
     ],
 )
 def test_declared_postgres17_acl_queries_cover_foreign_relations(
-    alias, function, privileges
+    alias, function, privileges, native_privileges
 ):
     # Static contract, not an emulation of PostgreSQL ACL semantics. PG17 accepts
     # these lists with ANY semantics and implicit current_user, including PUBLIC.
@@ -701,7 +703,181 @@ def test_declared_postgres17_acl_queries_cover_foreign_relations(
     assert "n.nspname <> 'identity'" in normalized
     assert "c.relkind IN ('r','p','v','m','f')" in normalized
     assert f"pg_catalog.{function}( c.oid, '{privileges}')" in normalized
+    assert (
+        "AND CASE WHEN n.nspname = 'pg_catalog' "
+        "AND c.relname = 'pg_settings' AND c.relkind = 'v' "
+        "AND c.oid = 'pg_catalog.pg_settings'::pg_catalog.regclass "
+        f"THEN pg_catalog.{function}( c.oid, '{native_privileges}') "
+        f"ELSE pg_catalog.{function}( c.oid, '{privileges}') END"
+    ) in normalized
+    # Other catalogs, views and user schemas still take the full privilege list.
+    assert "n.nspname NOT IN" not in normalized
+    assert normalized.count("CASE") == 1
     assert alias in online._FORBIDDEN_PRIVILEGES
+
+
+@pytest.mark.parametrize("flag", ["foreign_table_write", "foreign_column_write"])
+@pytest.mark.parametrize("value", [True, None, 0, "false", "missing"])
+def test_foreign_write_diagnostic_preserves_fail_closed(
+    connection, settings, target, environment, flag, value
+):
+    if value == "missing":
+        del connection.privileges[flag]
+    else:
+        connection.privileges[flag] = value
+    with pytest.raises(online.OnlineMigrationError) as error:
+        online.run_migration(
+            connection, settings, target, online.MigrationOperation.UPGRADE
+        )
+    assert error.value.safe_diagnostic() == {
+        "code": "PRIVILEGE_POLICY_REJECTED",
+        "failed_checks": [flag],
+    }
+    assert environment["commands"] == []
+    assert connection.events[-1] == "rollback"
+    assert online._active.get() is None
+
+
+def test_migration_diagnostic_never_reflects_unknown_message_or_check():
+    secret = "synthetic-dsn-password-token"
+    error = online.OnlineMigrationError(
+        secret, failed_checks=(secret, None, "foreign_table_write")
+    )
+    diagnostic = error.safe_diagnostic()
+    assert diagnostic == {
+        "code": "MIGRATION_REJECTED",
+        "failed_checks": ["foreign_table_write"],
+    }
+    assert secret not in repr(diagnostic)
+
+
+@pytest.mark.parametrize(
+    "message,code",
+    [
+        ("Active coordinator transaction required", "TRANSACTION_REQUIRED"),
+        ("Private migration logging required", "PRIVATE_LOGGING_REQUIRED"),
+        ("Migration fixture verification failed", "MARKER_READ_FAILED"),
+        ("Migration identity or schema mismatch", "IDENTITY_MISMATCH"),
+        ("Migration role privileges rejected", "PRIVILEGE_POLICY_REJECTED"),
+        ("Migration fixture marker rejected", "MARKER_MISMATCH"),
+        ("Online migrations disabled without coordinator", "AUTHORIZATION_REQUIRED"),
+        ("Migration operation rejected", "OPERATION_REJECTED"),
+        ("Idle transactional PostgreSQL connection required", "CONNECTION_NOT_IDLE"),
+        ("Idle transactional driver connection required", "DRIVER_NOT_IDLE"),
+        ("Authorized Alembic environment not entered", "ENVIRONMENT_NOT_ENTERED"),
+    ],
+)
+def test_known_migration_rejections_have_fixed_safe_codes(message, code):
+    # Independent literal matrix plus exact cardinality detects changed, removed
+    # or added entries, including replacement of a message at unchanged length.
+    assert len(online._REJECTION_CODES) == 11
+    assert online.OnlineMigrationError(message).safe_diagnostic() == {
+        "code": code,
+        "failed_checks": [],
+    }
+
+
+def test_toast_table_exception_requires_catalog_link_owner_and_internal_dependency():
+    sql = " ".join(online._IDENTITY_TOAST_AUXILIARIES_SQL.split())
+    for clause in (
+        "t.oid = p.reltoastrelid",
+        "pn.nspname = 'identity' AND p.relkind = 'r'",
+        "owner_role.oid = p.relowner",
+        "owner_role.rolname = current_user",
+        "tn.nspname = 'pg_toast' AND t.relkind = 't'",
+        "t.relowner = p.relowner",
+        "d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass",
+        "d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass",
+        "d.objid = t.oid AND d.objsubid = 0",
+        "d.refobjid = p.oid AND d.refobjsubid = 0 AND d.deptype = 'i'",
+    ):
+        assert clause in sql
+
+
+def test_toast_index_exception_requires_real_index_and_both_auto_dependencies():
+    sql = " ".join(online._IDENTITY_TOAST_AUXILIARIES_SQL.split())
+    for clause in (
+        "x.indrelid = own_toast.toast_oid",
+        "i.oid = x.indexrelid",
+        "ixn.nspname = 'pg_toast' AND i.relkind = 'i'",
+        "i.relowner = own_toast.owner_oid",
+        "x.indisunique AND x.indisprimary AND x.indisvalid",
+        "x.indisready AND x.indislive",
+        "x.indnatts = 2 AND x.indnkeyatts = 2 AND x.indkey::text = '1 2'",
+        "x.indexprs IS NULL AND x.indpred IS NULL",
+        "FROM (VALUES (1), (2)) AS expected(attnum) WHERE NOT EXISTS",
+        "d.objid = i.oid AND d.objsubid = 0",
+        "d.refobjid = own_toast.toast_oid",
+        "d.refobjsubid = expected.attnum AND d.deptype = 'a'",
+    ):
+        assert clause in sql
+
+
+def test_foreign_ownership_rejects_every_object_not_in_verified_toast_set():
+    sql = str(online._PRIVILEGES_SQL)
+    block = sql.split("AS foreign_schema_control,", 1)[1].split(
+        "AS foreign_relation_owner,", 1
+    )[0]
+    assert "n.nspname <> 'identity' AND c.relowner = r.oid" in block
+    assert online._IDENTITY_TOAST_AUXILIARIES_SQL in block
+    assert "AND NOT EXISTS (" in block
+    assert "WHERE legitimate.oid = c.oid" in block
+    assert "LIKE" not in block
+    assert "NOT IN" not in block
+    assert "foreign_relation_owner" in online._FORBIDDEN_PRIVILEGES
+
+
+@pytest.mark.parametrize("operation", list(online.MigrationOperation))
+@pytest.mark.parametrize("signal", [True, None, 0, "missing"])
+def test_foreign_ownership_signal_blocks_every_alembic_operation(
+    connection, settings, target, environment, operation, signal
+):
+    if signal == "missing":
+        del connection.privileges["foreign_relation_owner"]
+    else:
+        connection.privileges["foreign_relation_owner"] = signal
+    with pytest.raises(online.OnlineMigrationError) as error:
+        online.run_migration(connection, settings, target, operation)
+    assert error.value.safe_diagnostic() == {
+        "code": "PRIVILEGE_POLICY_REJECTED",
+        "failed_checks": ["foreign_relation_owner"],
+    }
+    assert environment["commands"] == []
+    assert connection.events[-1] == "rollback"
+    assert online._active.get() is None
+
+
+def test_sequence_acl_query_guards_function_against_non_sequence_oids():
+    # Structural regression only: doubles do not evaluate PostgreSQL catalogs or
+    # reproduce its optimizer. AND does not guarantee left-to-right evaluation.
+    sql = " ".join(str(online._PRIVILEGES_SQL).split())
+    block = re.search(r"EXISTS \(([^;]*?)\) AS foreign_sequence_write", sql).group(1)
+    block = block[block.rfind("EXISTS (") :]
+    assert "FROM pg_catalog.pg_class c" in block
+    assert "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace" in block
+    assert "WHERE n.nspname <> 'identity'" in block
+    assert (
+        "AND CASE WHEN c.relkind = 'S' "
+        "THEN pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE') "
+        "ELSE false END"
+    ) in block
+    assert sql.count("has_sequence_privilege(") == 1
+    assert "foreign_sequence_write" in online._FORBIDDEN_PRIVILEGES
+
+
+@pytest.mark.parametrize("operation", list(online.MigrationOperation))
+@pytest.mark.parametrize("signal", [True, None])
+def test_foreign_sequence_acl_signal_fails_closed_before_alembic(
+    connection, settings, target, environment, operation, signal
+):
+    # A supplied ACL result exercises coordinator control flow, not real grants.
+    connection.privileges["foreign_sequence_write"] = signal
+    with pytest.raises(online.OnlineMigrationError, match="privileges"):
+        online.run_migration(connection, settings, target, operation)
+    assert environment["commands"] == []
+    assert connection.statements == [online._IDENTITY_SQL, online._PRIVILEGES_SQL]
+    assert connection.events[-1] == "rollback"
+    assert online._active.get() is None
 
 
 @pytest.mark.parametrize(

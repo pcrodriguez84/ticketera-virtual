@@ -1,18 +1,29 @@
-# Desarrollo Identity: decisión Compose + pytest y BUILD funcional B4
+# Desarrollo Identity — estado B6 e historial B4
 
 ## Actualización B6 (vigente)
 
 El procedimiento actual está en `b6-integration.md`: Compose independiente,
 inspección local pequeña, bootstrap SQL compartido y coordinador Alembic existente.
-Los seis casos B4/B5 ya tienen fixture restringida a ese entorno y se prepararon
-tres casos adicionales de catálogo/HTTP real. Docker no está disponible en el
-devcontainer inspeccionado: no se ejecutaron PostgreSQL/E2E. El usuario verificó
-Docker Desktop y las imágenes `postgres:17`/`python:3.12-slim` desde Windows; la
-ejecución queda preparada para PowerShell con Compose nativo. El build convencional
-usa pyproject.toml y PyPI, sin wheelhouse manual. Las secciones siguientes conservan
-el contexto B4;
-sus propuestas de adaptación quedan concretadas por B6, sin habilitar el runner
-histórico B3 ni introducir sistemas PowerShell o brokers (solo comandos de terminal).
+Los seis casos B4/B5 tienen fixture restringida a ese entorno y cuatro casos
+adicionales cubren catálogo/permisos/HTTP. **B6 aprobado con pendientes:** el usuario
+confirmó PostgreSQL 17.12, setup correcto, Identity healthy, **10 passed in 3.00s**
+y limpieza completa en Docker Desktop. La última suite offline previa a esta
+consolidación fue **949 passed**, con controles de calidad correctos. Los IDs y
+la matriz de cobertura están en el estado vigente de `b6-integration.md`.
+
+OpenCode no ejecutó Docker ni verificó por su cuenta esos recursos. El baseline
+acredita persistencia, rollback, concurrencia, HTTP/JWT/JWKS y negativos SQL de
+aplicación; no la matriz completa de rechazo del coordinador (grants de tabla o
+columna, secuencias, PUBLIC/herencia/membresías, propiedad ajena y marcadores).
+OpenSpec y la ratificación del contrato siguen pendientes de coordinación, sin
+cambios de documentos compartidos en esta consolidación. No equivale a Event/Sales
+integrados ni autoriza funciones posteriores.
+
+El build usa pyproject.toml y PyPI, sin wheelhouse manual. El procedimiento
+PowerShell de Docker Desktop y la opción Bash están documentados; no se habilita
+el runner histórico B3 ni se introduce un broker. **Desde la sección siguiente se
+conserva el contexto histórico B4**: sus fixtures bloqueadas, propuestas y
+pendientes describen aquella etapa; el estado vigente es este resumen y B6.
 
 ## Decisión y retiro de PowerShell
 

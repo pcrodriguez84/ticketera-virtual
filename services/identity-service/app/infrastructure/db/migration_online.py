@@ -22,9 +22,37 @@ from app.infrastructure.db.migration_config import (
     validate_target_url,
 )
 
+_REJECTION_CODES = {
+    "Active coordinator transaction required": "TRANSACTION_REQUIRED",
+    "Private migration logging required": "PRIVATE_LOGGING_REQUIRED",
+    "Migration fixture verification failed": "MARKER_READ_FAILED",
+    "Migration identity or schema mismatch": "IDENTITY_MISMATCH",
+    "Migration role privileges rejected": "PRIVILEGE_POLICY_REJECTED",
+    "Migration fixture marker rejected": "MARKER_MISMATCH",
+    "Online migrations disabled without coordinator": "AUTHORIZATION_REQUIRED",
+    "Migration operation rejected": "OPERATION_REJECTED",
+    "Idle transactional PostgreSQL connection required": "CONNECTION_NOT_IDLE",
+    "Idle transactional driver connection required": "DRIVER_NOT_IDLE",
+    "Authorized Alembic environment not entered": "ENVIRONMENT_NOT_ENTERED",
+}
+
 
 class OnlineMigrationError(RuntimeError):
-    pass
+    def __init__(self, message, *, failed_checks=()):
+        super().__init__(message)
+        self._failed_checks = tuple(
+            key
+            for key in failed_checks
+            if type(key) is str and key in _REQUIRED_PRIVILEGES + _FORBIDDEN_PRIVILEGES
+        )
+
+    def safe_diagnostic(self):
+        # Never serialize exception text, SQL, values or arbitrary attributes.
+        message = self.args[0] if self.args and type(self.args[0]) is str else ""
+        return {
+            "code": _REJECTION_CODES.get(message, "MIGRATION_REJECTED"),
+            "failed_checks": list(self._failed_checks),
+        }
 
 
 class MigrationOperation(Enum):
@@ -42,7 +70,55 @@ SELECT pg_catalog.current_setting('server_version_num')::integer AS server_versi
         FROM pg_catalog.pg_namespace n WHERE n.nspname = 'identity') AS schema_owner
 """)
 
-_PRIVILEGES_SQL = text("""
+# PostgreSQL 17: toast -> parent is INTERNAL; its index has AUTO dependencies
+# on chunk_id/chunk_seq (columns 1/2). Names alone never establish ownership.
+_IDENTITY_TOAST_AUXILIARIES_SQL = """
+WITH own_toast AS (
+    SELECT t.oid AS toast_oid, p.oid AS parent_oid, p.relowner AS owner_oid
+    FROM pg_catalog.pg_class p
+    JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace
+    JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = p.relowner
+    JOIN pg_catalog.pg_class t ON t.oid = p.reltoastrelid
+    JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
+    WHERE pn.nspname = 'identity' AND p.relkind = 'r'
+      AND owner_role.rolname = current_user
+      AND tn.nspname = 'pg_toast' AND t.relkind = 't'
+      AND t.relowner = p.relowner
+      AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_depend d
+          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.objid = t.oid AND d.objsubid = 0
+            AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.refobjid = p.oid AND d.refobjsubid = 0 AND d.deptype = 'i'
+      )
+)
+SELECT toast_oid AS oid, parent_oid, 't' AS kind FROM own_toast
+UNION ALL
+SELECT i.oid, own_toast.parent_oid, 'i' AS kind
+FROM own_toast
+JOIN pg_catalog.pg_index x ON x.indrelid = own_toast.toast_oid
+JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
+JOIN pg_catalog.pg_namespace ixn ON ixn.oid = i.relnamespace
+WHERE ixn.nspname = 'pg_toast' AND i.relkind = 'i'
+  AND i.relowner = own_toast.owner_oid
+  AND x.indisunique AND x.indisprimary AND x.indisvalid
+  AND x.indisready AND x.indislive
+  AND x.indnatts = 2 AND x.indnkeyatts = 2 AND x.indkey::text = '1 2'
+  AND x.indexprs IS NULL AND x.indpred IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM (VALUES (1), (2)) AS expected(attnum)
+      WHERE NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_depend d
+          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.objid = i.oid AND d.objsubid = 0
+            AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+            AND d.refobjid = own_toast.toast_oid
+            AND d.refobjsubid = expected.attnum AND d.deptype = 'a'
+      )
+  )
+"""
+
+_PRIVILEGES_SQL = text(f"""
 SELECT r.rolsuper AS superuser, r.rolcreatedb AS createdb,
        r.rolcreaterole AS createrole, r.rolreplication AS replication,
        r.rolbypassrls AS bypassrls, r.rolcanlogin AS canlogin,
@@ -66,24 +142,42 @@ SELECT r.rolsuper AS superuser, r.rolcreatedb AS createdb,
            AS foreign_schema_control,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname <> 'identity' AND c.relowner = r.oid)
+                WHERE n.nspname <> 'identity' AND c.relowner = r.oid
+                AND NOT EXISTS (
+                    SELECT 1 FROM ({_IDENTITY_TOAST_AUXILIARIES_SQL}) legitimate
+                    WHERE legitimate.oid = c.oid))
            AS foreign_relation_owner,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname <> 'identity' AND c.relkind IN ('r','p','v','m','f')
-               AND pg_catalog.has_table_privilege(
-                    c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))
+                AND CASE WHEN n.nspname = 'pg_catalog'
+                         AND c.relname = 'pg_settings' AND c.relkind = 'v'
+                         AND c.oid = 'pg_catalog.pg_settings'::pg_catalog.regclass
+                    THEN pg_catalog.has_table_privilege(
+                        c.oid, 'INSERT,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                    ELSE pg_catalog.has_table_privilege(
+                        c.oid,
+                        'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                    END)
             AS foreign_table_write,
         EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname <> 'identity' AND c.relkind IN ('r','p','v','m','f')
-                AND pg_catalog.has_any_column_privilege(
-                    c.oid, 'INSERT,UPDATE,REFERENCES'))
+                 AND CASE WHEN n.nspname = 'pg_catalog'
+                          AND c.relname = 'pg_settings' AND c.relkind = 'v'
+                          AND c.oid = 'pg_catalog.pg_settings'::pg_catalog.regclass
+                     THEN pg_catalog.has_any_column_privilege(
+                         c.oid, 'INSERT,REFERENCES')
+                     ELSE pg_catalog.has_any_column_privilege(
+                         c.oid, 'INSERT,UPDATE,REFERENCES')
+                     END)
             AS foreign_column_write,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname <> 'identity' AND c.relkind = 'S'
-               AND pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE'))
+                WHERE n.nspname <> 'identity'
+                AND CASE WHEN c.relkind = 'S'
+                    THEN pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE')
+                    ELSE false END)
            AS foreign_sequence_write,
        EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
@@ -204,10 +298,13 @@ def _verify_destination(connection, transaction, target):
         raise OnlineMigrationError("Migration identity or schema mismatch")
 
     privileges = connection.execute(_PRIVILEGES_SQL).mappings().one()
-    if any(privileges.get(key) is not True for key in _REQUIRED_PRIVILEGES) or any(
-        privileges.get(key) is not False for key in _FORBIDDEN_PRIVILEGES
-    ):
-        raise OnlineMigrationError("Migration role privileges rejected")
+    failed_checks = tuple(
+        key for key in _REQUIRED_PRIVILEGES if privileges.get(key) is not True
+    ) + tuple(key for key in _FORBIDDEN_PRIVILEGES if privileges.get(key) is not False)
+    if failed_checks:
+        raise OnlineMigrationError(
+            "Migration role privileges rejected", failed_checks=failed_checks
+        )
 
     marker = _read_marker(connection, target)
     if (

@@ -1,5 +1,74 @@
 # Bitácora local — Identity Service
 
+## Consolidación documental B6 — aprobado con pendientes
+
+### Base, autorización y procedencia
+
+- Rama verificada: feature/identity-service; HEAD inicial y final de esta
+  consolidación: 73409e228579344f5576d5d9e108808ba77a17df.
+- Se preservan los seis archivos B6 modificados al inicio. Esta pasada solo edita
+  documentación Identity; no autoriza git add/commit/push ni ejecución Docker.
+- La evidencia real siguiente fue confirmada por el usuario desde Docker Desktop,
+  no ejecutada ni inspeccionada por OpenCode. No se recibió fecha/hora operativa
+  ni se incorporan logs completos, valores de configuración o secretos.
+
+### Resultado operativo comunicado
+
+- Proyecto: identity-b6-33047b1590514e66bf18ed971e62bad5.
+- Imagen: sha256:e5c6a29b31d61a2c86d17b67fe6d0f2c657325b43fbbd63a71ec029e52cda0c0.
+- Prepare healthy; PostgreSQL 17.12 healthy; setup completado; Identity healthy;
+  tests exit 0.
+- persistence_cases.py: 5 passed; authentication_cases.py: 1 passed;
+  functional_cases.py: 4 passed. **10 passed in 3.00s**.
+- Limpieza: cinco contenedores, cuatro volúmenes y una red aislada eliminados.
+- Base 73409e2 más correcciones todavía sin confirmar; no atribuir la fuente de
+  esta imagen al HEAD sin esos cambios. El ID comunicado no es digest remoto.
+
+### Alcance y pendientes
+
+La corrida acredita el baseline PostgreSQL/HTTP de registro, hashing, login,
+perfil, JWKS/RS256, rollback, concurrencia y negativos de la cuenta de aplicación.
+Setup exige migraciones y almacenamiento propio/TOAST comprobados; no se inventan
+los OIDs de fallos anteriores ni contadores de metadatos no aportados.
+
+**No se declara completamente validada la matriz del coordinador.** Pendientes
+reales: grants indebidos de tabla/columna y MAINTAIN, secuencias sin grants y con
+USAGE/UPDATE, PUBLIC, membresías/herencia, propiedad ajena y marcador inválido,
+ausente o de propietario incorrecto. Test_postgres_privileges.py y los escenarios
+B3 no están incluidos en los diez casos. Ver matriz exacta y límites en
+b6-integration.md. Integración HTTP/cache Event/Sales, identidad interna y alta
+privilegiada no quedan aprobadas por esta evidencia.
+
+### Consolidación y revisión
+
+Se actualizan b6-integration.md, README, development.md, migrations.md y esta
+bitácora. B5 recibe solo una aclaración posterior para que su pendiente histórico
+no se interprete como vigente. Se conserva el historial de errores TLS, secuencias,
+pg_settings y propiedad TOAST; no se modifican código funcional, modelos ni
+migraciones históricas. OpenSpec y YAML siguen pendientes de reconciliación/
+ratificación grupal, sin edición en esta pasada.
+
+Última validación offline completa previa: **949 passed**, una advertencia
+Starlette/httpx, Ruff/formato/pip check/diff correctos. Es evidencia del BUILD
+TOAST, no una nueva ejecución de pytest durante esta consolidación documental.
+Controles de esta pasada: Ruff check correcto, Ruff format --check con 83 archivos
+conformes, pip check sin dependencias rotas y git diff --check correcto. Se
+comprobaron fences Markdown, IDs/resultados del estado vigente y patrones de
+secretos en líneas documentales agregadas, sin hallazgos. Los hashes de contenido
+de los cinco archivos pendientes de código/pruebas no cambiaron; no se repitió
+pytest ni se atribuyó otra corrida de 949. No hay modificaciones en Event/Sales,
+modelos, migraciones históricas, Compose raíz, OpenSpec o contratos.
+
+Commit único propuesto, aún no ejecutado:
+`fix(identity): consolidar seguridad de migraciones y validacion operativa B6`.
+El estado aprobado con pendientes debe constar en su cuerpo. Se espera revisión
+y autorización explícita antes de staging, COMMIT o push.
+
+---
+
+Las entradas siguientes son antecedentes históricos; sus pendientes describen
+el estado de cada pasada y no sustituyen el resumen B6 vigente anterior.
+
 ## 2026-11-26 — Retiro B3-B1b.4 y BUILD único B4: persistencia y registro
 
 ### Autorización y retiro verificado

@@ -8,7 +8,8 @@ import httpx
 import jwt
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import selectinload
 
 from app.infrastructure.db.models import UserModel, UserRoleModel
 from app.infrastructure.passwords import PBKDF2PasswordHasher
@@ -23,6 +24,105 @@ from integration.compose_runtime import (
 from integration.persistence_cases import persistence_runtime as persistence_runtime
 
 BASE = "http://identity:8001"
+
+
+def decoy_snapshot(session):
+    """Read-only observer; these are local B6 fixtures, never external services."""
+    objects = session.execute(
+        sa.text("""
+        SELECT n.nspname, c.relname, c.oid, c.relkind, c.relowner,
+               c.relacl::text, a.attname,
+               pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+        WHERE n.nspname IN ('events', 'sales')
+          AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY n.nspname, c.relname, a.attnum
+        """)
+    ).all()
+    data = []
+    for schema in ("events", "sales"):
+        # Fixed fixture identifiers only; no user-controlled SQL identifiers.
+        for table, order in (("probe", "id"), ("alembic_version", "version_num")):
+            rows = session.execute(
+                sa.text(f"SELECT * FROM {schema}.{table} ORDER BY {order}")
+            ).all()
+            data.append((schema, table, tuple(map(tuple, rows))))
+    return tuple(map(tuple, objects)), tuple(data)
+
+
+def test_application_sql_permissions_and_decoy_isolation(persistence_runtime):
+    with persistence_runtime.session_factory() as observer:
+        before = decoy_snapshot(observer)
+    app_engine = engine(document(APPLICATION / "credentials.json"))
+    user_id = uuid4()
+    try:
+        # Prove allowed INSERT/SELECT with the actual application account, not
+        # the more privileged observer. Roll back synthetic data on completion.
+        with app_engine.connect() as conn, conn.begin():
+            conn.execute(
+                sa.insert(UserModel).values(
+                    id=user_id,
+                    email=f"permissions-{user_id.hex}@example.com",
+                    display_name="Permissions",
+                    password_hash="synthetic-permission-hash",
+                    created_at=sa.func.now(),
+                )
+            )
+            conn.execute(
+                sa.insert(UserRoleModel).values(user_id=user_id, role="CUSTOMER")
+            )
+            assert (
+                conn.execute(
+                    sa.select(UserModel.id).where(UserModel.id == user_id)
+                ).scalar_one()
+                == user_id
+            )
+            assert (
+                conn.execute(
+                    sa.select(UserRoleModel.role).where(
+                        UserRoleModel.user_id == user_id
+                    )
+                ).scalar_one()
+                == "CUSTOMER"
+            )
+            conn.rollback()
+
+        denied = [
+            "UPDATE identity.users SET display_name = display_name WHERE false",
+            "DELETE FROM identity.users WHERE false",
+            "UPDATE identity.user_roles SET role = role WHERE false",
+            "DELETE FROM identity.user_roles WHERE false",
+            "TRUNCATE identity.users, identity.user_roles",
+            "CREATE TABLE identity.b6_forbidden (id integer)",
+        ]
+        for schema in ("events", "sales"):
+            denied.extend(
+                [
+                    f"SELECT * FROM {schema}.probe",
+                    f"INSERT INTO {schema}.probe VALUES (1, 'synthetic-denied')",
+                    f"UPDATE {schema}.probe SET payload = 'synthetic-denied'",
+                    f"DELETE FROM {schema}.probe",
+                    f"SELECT * FROM {schema}.alembic_version",
+                    f"CREATE TABLE {schema}.b6_forbidden (id integer)",
+                ]
+            )
+        for statement in denied:
+            # Always roll back, even if a forbidden statement unexpectedly works.
+            # A fresh transaction prevents one rejection poisoning the next case.
+            with app_engine.connect() as conn:
+                transaction = conn.begin()
+                try:
+                    with pytest.raises(DBAPIError) as error:
+                        conn.execute(sa.text(statement))
+                    assert error.value.orig.sqlstate == "42501"
+                finally:
+                    transaction.rollback()
+    finally:
+        app_engine.dispose()
+        with persistence_runtime.session_factory() as observer:
+            assert decoy_snapshot(observer) == before
 
 
 @pytest.fixture
@@ -117,7 +217,9 @@ def test_http_end_to_end(http, persistence_runtime):
     assert password not in registered.text
     user_id = UUID(profile["id"])
     with persistence_runtime.session_factory() as session:
-        stored = session.get(UserModel, user_id)
+        stored = session.get(
+            UserModel, user_id, options=[selectinload(UserModel.roles)]
+        )
         digest = stored.password_hash
         assert stored.email == email
         assert [r.role for r in stored.roles] == ["CUSTOMER"]
