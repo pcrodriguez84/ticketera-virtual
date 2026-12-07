@@ -1,6 +1,6 @@
 # Ticketera Virtual — Propuesta de contratos de Etapa I
 
-> **Estado:** BORRADOR para revisión de los tres integrantes. **No aprobado ni implementado**.
+> **Estado:** BORRADOR para revisión de los tres integrantes. **No aprobado ni implementado**. Las actualizaciones de Sales de esta revisión son **propuestas para revisión grupal** y no decisiones ratificadas por todo el equipo.
 > **Fecha:** 21/11/2026. **Base:** `DECISIONES-consolidado.md` (ADR-001 a ADR-015) y `openspec/changes/etapa-1-core-ticketera/proposal.md`.
 > **Objetivo:** permitir desarrollo paralelo con contratos verificables, sin acceso cruzado a bases de datos.
 
@@ -20,10 +20,11 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 - **Versionado:** rutas públicas `/v1/...`; rutas internas `/internal/v1/...`. Evitar romper contratos v1: agregar campos opcionales es preferible a renombrar o eliminar. Cambios incompatibles exigen acuerdo y nueva versión.
 - **Identificadores:** UUID (cadena estándar). **Fechas:** ISO 8601 con zona horaria, persistencia UTC. **JSON:** camelCase en campos y códigos estables en errores.
 - **Error uniforme:** `{ "code": "EVENT_NOT_FOUND", "message": "...", "correlationId": "...", "details": {} }`; `details` opcional. Códigos HTTP 400, 401, 403, 404, 409, 422 y 503 según operación. Evitar filtrar secretos.
-- **Correlación y logs:** aceptar `X-Correlation-ID` o generarlo; propagarlo a REST y logs JSON, medir duración de cada request. La propagación a mensajes RabbitMQ queda detallada en design.
+- **Correlación y logs:** aceptar `X-Correlation-ID` o generarlo; propagarlo a REST y logs JSON, medir duración de cada request. La propagación a mensajes RabbitMQ queda detallada en design. El `correlationId` no forma parte de la huella idempotente: se registra por intento y, en un replay, la respuesta de error rehidrata el valor actual.
+- **Errores de dependencia Event:** en las operaciones de Sales que validan Event por HTTP, un `404` de Event se propaga como `404 EVENT_NOT_FOUND`; timeout, error de conexión, respuesta inválida, `5xx` o fallo de autenticación interna se responden como `503 EVENT_SERVICE_UNAVAILABLE` sin mutar datos.
 - **JWT:** Identity emite RS256; Event/Sales validan localmente `iss`, `aud`, `exp`, `sub`, `kid` y roles. Valores **propuestos**: `iss=ticketera-identity`, `aud=ticketera-api` para usuarios, `aud=ticketera-internal` para tokens de servicio. Distribuir claves públicas por JWKS; clave privada solo en Identity.
 - **Roles:** `ADMIN`, `EVENT_OWNER`, `CUSTOMER`. Registro público asigna exclusivamente CUSTOMER. Alta de roles privilegiados requiere mecanismo administrativo aún por definir.
-- **Autorización por propiedad:** un `EVENT_OWNER` solo puede editar/publicar sus eventos; `CUSTOMER` solo puede consultar sus compras. Nunca aceptar `ownerId` o `customerId` arbitrario desde el cliente: derivarlos del JWT.
+- **Autorización por propiedad:** un `EVENT_OWNER` solo puede editar/publicar sus eventos; un `CUSTOMER` solo puede consultar sus compras; un `ADMIN` puede consultar compras de otros clientes conforme al contrato OpenAPI. Para reservar o comprar, `CUSTOMER` y `ADMIN` operan únicamente con su propio `customerId`. Nunca aceptar `ownerId` o `customerId` arbitrario desde el cliente: derivarlos del JWT.
 - **Comunicación interna:** autenticación de servicio independiente del JWT del usuario; timeout y manejo explícito de errores. Propuesta inicial: JWT de servicio con audiencia interna. Tiempo exacto de timeout y emisión de credenciales quedan pendientes de diseño.
 - **Persistencia:** una base PostgreSQL, tres esquemas y credenciales aisladas. Sin joins, FKs ni escrituras entre esquemas; referencias cruzadas solo por UUID.
 - **Documentación:** los YAML especifican el comportamiento esperado; no implican que los endpoints ya existan.
@@ -60,12 +61,17 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 
 ### Sales
 
-- Inventario `GENERAL` por zona (cupo) y `NUMBERED` por asiento identificado por código; `PUT` solo para eventos DRAFT, con validación HTTP a Event.
-- La disponibilidad informativa no reserva nada. La creación de reserva vuelve a validar estado de evento y capacidad **dentro de transacciones**.
-- Para asientos numerados, bloqueo y restricción de unicidad; para cupos generales, decremento condicional atómico. No se usa RabbitMQ para proteger sobreventa.
-- Reserva inicial `HELD`; luego `EXPIRED`, `CONSUMED` o `CANCELLED`. **TTL propuesto: 10 minutos, pendiente de aprobación.** Expiración libera stock en transacción.
-- `POST /v1/reservations` y `POST /v1/purchases` requieren `Idempotency-Key`. Misma clave + mismo cuerpo + mismo alcance lógico devuelve el resultado anterior; misma clave con cuerpo diferente = 409.
-- Compra solo desde reserva `HELD` y vigente. Pago **simulado por configuración del servidor**, nunca mediante un campo del cliente. Rechazo = error estable `PAYMENT_DECLINED` y liberación de stock según política acordada.
+- **Inventario:** `GENERAL` por zona con cupo y contador `available`; `NUMBERED` con una fila por asiento identificado por `code`. El `PUT` solo aplica a eventos `DRAFT`, valida propiedad y estado por HTTP interno a Event, y se rechaza si ya existe cualquier reserva para preservar el historial. La carga de asientos se realiza por lotes. Event inexistente = `404 EVENT_NOT_FOUND`; timeout, respuesta inválida, `5xx` o fallo de autenticación interna = `503 EVENT_SERVICE_UNAVAILABLE`; ningún fallo de Event modifica datos.
+- **Disponibilidad informativa:** no reserva nada. `GENERAL` se informa desde el contador; `NUMBERED` desde el estado de sus asientos. La creación de reserva resuelve primero el replay idempotente, valida el estado del evento por HTTP **antes** de abrir la transacción y controla la capacidad **dentro** de la transacción.
+- **Concurrencia:** para cupos `GENERAL`, actualización condicional atómica (`available >= cantidad`); para asientos `NUMBERED`, bloqueo `FOR UPDATE` y restricción de unicidad. Toda reserva es todo-o-nada y nunca permite sobreventa. No se usa RabbitMQ para proteger inventario. Las compras y el worker compiten por la misma reserva mediante transiciones condicionales atómicas: solo una transición puede ganar. Se usa `READ COMMITTED` y transacciones cortas; las guardas de expiración usan `clock_timestamp()` para no validar una reserva vencida tras esperar un lock.
+- **Reservas:** estado inicial `HELD`; luego `EXPIRED`, `CONSUMED` o `CANCELLED`. **TTL inicial propuesto: 600 segundos, configurable y pendiente de ratificación.** La expiración se realiza mediante un worker periódico que es el único responsable de la transición `HELD → EXPIRED`; libera stock en la misma transacción y solo si la transición condicional afectó una fila.
+- **Idempotencia de reservas:** `POST /v1/reservations` requiere `Idempotency-Key`, con alcance lógico `(operación, customerId, clave)` y huella canónica del cuerpo. Un replay de una reserva creada con la misma huella devuelve su `201` original antes de consultar Event. La reserva y su registro idempotente se confirman en la misma transacción; si la creación falla, no se persiste la clave y un reintento reevalúa. Misma clave con cuerpo diferente = `409 IDEMPOTENCY_KEY_REUSED`. La unicidad resuelve reintentos concurrentes sin duplicar inventario.
+- **Idempotencia de compras:** `POST /v1/purchases` requiere `Idempotency-Key` con el mismo alcance y huella. Se persisten como resultados terminales `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD`; el replay reproduce exactamente el estado HTTP y cuerpo lógico original, rehidratando el `correlationId` actual, sin repetir transición, liberación, tickets ni compra. Los demás errores no generan un resultado terminal reutilizable.
+- **Compra:** solo desde reserva `HELD` y vigente del mismo `customerId`; un `ADMIN` no compra reservas ajenas. El resultado del pago **simulado por configuración del servidor**, sin I/O externo y nunca mediante un campo del cliente, se determina antes de reclamar la reserva. La compra ejecuta una única transición condicional dentro de una transacción: `HELD → CONSUMED` si se aprueba, o `HELD → CANCELLED` si se rechaza; no se encadena una transición con la otra. Solo la solicitud que afecta una fila continúa: la aprobación confirma la compra y emite tickets; el rechazo produce `409 PAYMENT_DECLINED` y libera el inventario. Si la reserva está vencida o ya fue consumida/cancelada, responde `409 RESERVATION_EXPIRED` o `409 RESERVATION_NOT_HELD` según corresponda; el worker es el único que ejecuta `HELD → EXPIRED`.
+- **Atomicidad:** la transición de la reserva, la compra, los tickets, el cambio de asientos `HELD → SOLD`, la liberación de inventario y el registro idempotente se confirman o revierten juntos. Un fallo posterior revierte toda la transacción.
+- **Tickets e historial:** un ticket por unidad `GENERAL` y uno por asiento `NUMBERED`; la cantidad de tickets debe ser igual a `quantity` o a la cantidad de `seatCodes`. El `id` UUID es su identificador único en Etapa I. El asiento conserva solo su estado actual (`AVAILABLE`, `HELD`, `SOLD`); reservas, compras y tickets permiten reconstruir el historial sin borrado físico.
+- **Cupos:** se mantiene `0 <= available <= capacity`; cada decremento corresponde a una reserva confirmada y cada incremento a una liberación válida y única. No se liberan asientos `SOLD`.
+- **Retención:** en Etapa I no se ejecutan purgas automáticas de reservas, compras, tickets ni resultados terminales de idempotencia. La política de retención queda pendiente de ratificación.
 
 ## 5. Secuencia mínima entre servicios
 
@@ -74,7 +80,7 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 3. Sales configura zonas/asientos de ese UUID (consulta a Event por REST interno para validar dueño y estado).
 4. Event recibe solicitud de publicación y consulta `inventory-readiness` en Sales; si `ready=false`, devuelve 409; si Sales está caído, devuelve 503 sin publicar.
 5. Event guarda estado `PUBLISHED`; registra y publica de forma confiable `event.published.v1` a RabbitMQ. **Transactional Outbox es opción a decidir en design**, no implementación confirmada.
-6. Sales consume idempotentemente el mensaje, ignorando `messageId` duplicados o versiones anteriores del mismo `eventId`.
+6. En la primera implementación de Sales, el consumo de `event.published.v1` queda diferido; las reservas validan el estado actual del evento por HTTP interno. El consumo idempotente del mensaje permanece como objetivo posterior y el contrato no cambia.
 7. El cliente consulta catálogo y disponibilidad, reserva con `Idempotency-Key` y confirma compra simulada con otra clave.
 
 **Regla de seguridad:** un mensaje demorado no habilita ventas por sí solo. Sales debe consultar el estado actual de Event antes de reservar.
@@ -82,6 +88,7 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 ## 6. Evento RabbitMQ `event.published.v1`
 
 - **Productor:** Event. **Consumidor:** Sales. **Contrato:** `docs/events/event.published.v1.schema.json`.
+- **Implementación actual:** el productor Event ya contempla outbox; el consumidor Sales se implementará en una fase posterior. El esquema y el versionado de este contrato no cambian.
 - **Exchange/routing key propuestos:** `ticketera.events` (topic) / `event.published.v1`. Nombres sujetos a ratificación.
 - **Envelope:** `messageId` (UUID), `eventId` (UUID), `version` (entero creciente del evento), `occurredAt` (UTC) y `data` (título, fechas, sede).
 - **Fiabilidad:** confirmación de publicación y/o outbox a diseñar; consumidores idempotentes; reintentos acotados, DLQ y observabilidad a definir.
@@ -117,21 +124,43 @@ Ejemplo conforme al esquema:
 | Event: catálogo público | Solo PUBLISHED |
 | Sales: reservar asiento ya retenido | 409; nunca doble asignación |
 | Sales: reservar cupo agotado con concurrencia | Solo reservas dentro de capacidad |
-| Sales: repetir misma Idempotency-Key y body | Misma respuesta lógica |
-| Sales: misma clave con distinto body | 409 |
-| Sales: comprar reserva expirada | 409; sin ticket |
+| Sales: dos compras concurrentes sobre la misma reserva | Solo una `201`; la otra `409 RESERVATION_NOT_HELD`; una compra y tickets únicos |
+| Sales: compra concurrente con expiración | Solo una transición gana; nunca compra y `EXPIRED` a la vez |
+| Sales: rechazo concurrente | Solo una transición; `CANCELLED` y liberación únicas |
+| Sales: repetir una reserva exitosa con misma clave y body | Mismo `201` y cuerpo; sin duplicar inventario ni consultar Event de nuevo |
+| Sales: reintentar una reserva que falló | No hay registro idempotente; se reevalúa la operación |
+| Sales: misma clave con distinto body | 409 `IDEMPOTENCY_KEY_REUSED` |
+| Sales: reintentar compra aprobada | Mismo `201 CONFIRMED` y cuerpo; sin duplicar compra ni tickets |
+| Sales: reintentar pago rechazado | Mismo `409 PAYMENT_DECLINED`; sin liberar dos veces |
+| Sales: reintentar compra de reserva expirada | Mismo `409 RESERVATION_EXPIRED`; sin liberar inventario |
+| Sales: reintentar compra de reserva no reclamable | Mismo `409 RESERVATION_NOT_HELD`; sin repetir la operación |
+| Sales: `ADMIN` consulta compra ajena | 200, conforme al contrato existente |
+| Sales: `ADMIN` intenta comprar reserva ajena | 403; sin modificar la reserva |
+| Sales: Event inexistente al reservar o configurar inventario | 404 `EVENT_NOT_FOUND`; sin mutación |
+| Sales: timeout, respuesta inválida o fallo de auth interna de Event | 503 `EVENT_SERVICE_UNAVAILABLE`; sin mutación |
+| Sales: replay con distinto `correlationId` | Mismo resultado lógico; `correlationId` actual en el error |
+| Sales: comprar reserva expirada | 409 `RESERVATION_EXPIRED`; sin ticket; la compra no libera; el worker expira y libera una vez |
+| Sales: readiness sin inventario configurado | 200 con `ready=false` y `reasons`; no 404 |
+| Sales: `PUT` inventario con reservas existentes | 409; no se altera el historial |
+| Sales: carga masiva de asientos | Inserción por lotes; inventario completo o rollback |
+| Sales: pago simulado rechazado | 409 `PAYMENT_DECLINED`; reserva `CANCELLED` y stock liberado |
+| Sales: expiración por worker concurrente | Una sola liberación; reserva `EXPIRED`; sin doble incremento |
+| Sales: ticket emitido | `id` UUID único; uno por unidad o asiento |
+| Sales: consumidor RabbitMQ diferido | La reserva sigue validando por HTTP; no se asume proyección local |
 | Sales: token de cliente usado para llamada interna | 401/403 |
-| RabbitMQ: mensaje duplicado / versión antigua | Consumo idempotente sin retroceso de estado |
+| RabbitMQ: mensaje duplicado / versión antigua (objetivo posterior) | Consumo idempotente sin retroceso de estado; en esta implementación el consumidor Sales está diferido |
 
 ## 8. Aspectos que deben aprobar los tres integrantes
 
 1. Campos mínimos de evento y sede; `PATCH` solo DRAFT y reglas de fecha.
 2. Identificadores de zonas/asientos (`code` y `seatCodes`) y si se necesita precio por zona en Etapa I. **Esta propuesta no define precio ni cobro real**; si el enunciado requiere importes, ampliar antes de implementar Sales.
-3. TTL de reserva (propuesto 10 minutos), límite de tickets por cliente y mecanismo de expiración.
+3. Ratificación del TTL de reserva (propuesto 600 s), límite de tickets por cliente y worker de expiración.
 4. Mecanismo de alta de `ADMIN`/`EVENT_OWNER`, JWT TTL/issuer/audience, JWKS y autenticación interna.
 5. Estrategia outbox, reintentos, exchange/colas RabbitMQ y manejo de fallos.
 6. Reglas de autorización del administrador y de publicación, y política de cancelación futura.
 7. Validación de esquemas OpenAPI/JSON Schema y pruebas de integración; responsables de revisión de PR.
+8. Diferimiento del consumidor RabbitMQ de Sales en la primera implementación y conservación del contrato asíncrono.
+9. Política de retención de reservas, compras, tickets e idempotencia; en Etapa I no se implementa purga automática.
 
 ## 9. Forma de trabajo y control de cambios
 

@@ -235,25 +235,25 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Estado:** Definida en la planificación; pendiente de aprobación grupal, esquema de datos y TTL.
 
-**Decisión.** Sales Service usa bloqueo pesimista `SELECT ... FOR UPDATE` para asientos numerados, actualizaciones atómicas y condicionales para cupos de zonas, restricciones de integridad PostgreSQL, claves de idempotencia y reservas temporales con vencimiento.
+**Decisión.** Sales Service usa bloqueo pesimista `SELECT ... FOR UPDATE` para asientos numerados, actualizaciones atómicas y condicionales para cupos de zonas, restricciones de integridad PostgreSQL, claves de idempotencia y reservas temporales con vencimiento. La validación del evento se realiza por HTTP antes de abrir la transacción y sin sostener locks durante esa llamada. La idempotencia de reservas registra solo creaciones exitosas; la de compras persiste los resultados terminales aprobados.
 
 **Motivación.** Impedir doble venta y exceso de cupo aun con solicitudes concurrentes y reintentos.
 
 **Alternativas.** Solo bloqueo pesimista o solo control optimista de versiones.
 
-**Consecuencias.** Transacciones cortas, liberación transaccional de inventario, consumidores y endpoints seguros ante duplicados y tests de concurrencia; definir tiempo de reserva y mecanismo de expiración. No se sostienen locks de base durante el pago.
+**Consecuencias.** Transacciones cortas con aislamiento `READ COMMITTED`, liberación transaccional de inventario, consumidores y endpoints seguros ante duplicados y tests de concurrencia; definir tiempo de reserva y mecanismo de expiración. Las guardas de expiración usan `clock_timestamp()` para no aceptar una reserva vencida tras esperar un lock. No se sostienen locks de base durante el pago ni durante la validación HTTP de Event. Un fallo de creación de reserva no persiste idempotencia y el reintento reevalúa.
 
 ## ADR-014 — Pago simulado dentro de Sales Service
 
 **Estado:** Definida en la planificación; pendiente de aprobación grupal e implementación.
 
-**Decisión.** Simular aprobación/rechazo de pagos dentro de Sales Service; una aprobación válida confirma compra y emite ticket; un rechazo libera el inventario según la política de reservas.
+**Decisión.** Simular aprobación/rechazo de pagos dentro de Sales Service, de forma local y sin I/O externo; una aprobación válida confirma compra y emite ticket; un rechazo libera el inventario según la política de reservas. Los resultados terminales de compra se persisten para idempotencia.
 
 **Motivación.** Probar el flujo de venta completo sin pasarela externa ni cuarto microservicio.
 
 **Alternativas.** Confirmación de compra sin pago o integración sandbox con pasarela externa.
 
-**Consecuencias.** No se mueve dinero real; los resultados simulados se controlan desde el entorno de prueba, no mediante un parámetro modificable libremente por clientes; se verifica vigencia de reserva e idempotencia antes de confirmar.
+**Consecuencias.** No se mueve dinero real; los resultados simulados se controlan desde el entorno de prueba, no mediante un parámetro modificable libremente por clientes; se verifica vigencia de reserva e idempotencia antes de confirmar. Los resultados `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD` se reproducen exactamente en un reintento, sin repetir transiciones, liberaciones ni emisión de tickets.
 
 ## ADR-015 — Bitácora HTTP con middleware y logs JSON
 
@@ -352,6 +352,32 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 **Validado / no validado.** Validado: flujo básico publish -> outbox -> worker -> RabbitMQ -> consumo de mensaje en entorno aislado, con contrato mínimo del evento. Pendiente/no validado: pruebas de fallos y recuperación (nack/unroutable/desconexión/restart/blocked connection/stale reclaim en condiciones reales), integración con Identity/Sales reales, aprobación grupal de contratos, topología definitiva de consumidores y CI compartida.
 
 **Consecuencias.** Existe evidencia de cierre técnico de integración aislada para Etapa 7, pero no certifica operación end-to-end con servicios reales ni cobertura de resiliencia completa. Los recursos efímeros deben limpiarse con `down -v --remove-orphans` sobre el proyecto de integración.
+
+## ADR-021 — Implementación del Sales Service: inventario, reservas y expiración (propuesta)
+
+**Estado:** Propuesta para revisión grupal; no ratificada por todo el equipo ni implementada en esta fase.
+
+**Decisión propuesta.** Para el Sales Service:
+
+- Inventario `GENERAL` por zona con contador `available`, decremento condicional atómico e invariante `0 <= available <= capacity`.
+- Inventario `NUMBERED` con una fila por asiento, bloqueo `FOR UPDATE` y restricción de unicidad.
+- Alta masiva de asientos por lotes dentro de una transacción.
+- Reservas `HELD` con TTL configurable (600 segundos como valor inicial propuesto) y expiración mediante worker periódico transaccional con `FOR UPDATE SKIP LOCKED`.
+- Validación de Event por HTTP antes de la transacción, sin locks durante la llamada; evento inexistente = `404 EVENT_NOT_FOUND`; timeout, respuesta inválida, `5xx` o fallo de autenticación interna = `503 EVENT_SERVICE_UNAVAILABLE`; sin mutación.
+- Idempotencia de reservas con alcance `(operación, customerId, clave)`: replay antes de Event, registro solo para creaciones exitosas y reevaluación tras fallos; misma clave con cuerpo distinto = `409 IDEMPOTENCY_KEY_REUSED`.
+- Idempotencia de compras con alcance equivalente y resultados terminales `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD`; el replay reproduce el estado HTTP y cuerpo lógico original, sin repetir operaciones, y rehidrata el `correlationId` actual.
+- Pago rechazado: reserva `CANCELLED`, liberación de inventario y `409 PAYMENT_DECLINED`.
+- `ADMIN` reserva y compra solo con su propio `customerId`; no compra reservas ajenas. La consulta `GET /v1/purchases/{id}` de compras de otros clientes por `ADMIN` se mantiene conforme al contrato OpenAPI existente.
+- Tickets identificados por UUID, uno por unidad `GENERAL` o asiento `NUMBERED`; la cantidad de tickets coincide con la selección.
+- Transacciones con `READ COMMITTED` y guardas de expiración con `clock_timestamp()`; la transición, la compra, los tickets, la liberación de inventario y la idempotencia se confirman o revierten juntas.
+- Historial reconstruible desde reservas, compras y tickets; el asiento conserva solo su estado actual (`AVAILABLE`, `HELD`, `SOLD`). En Etapa I no se ejecuta purga automática; la política de retención queda pendiente.
+- Consumo de `event.published.v1` por Sales diferido en esta implementación; las reservas revalidan el evento por HTTP.
+
+**Motivación.** Evitar sobreventa, preservar trazabilidad y avanzar por fases sin modificar contratos de Event/Identity ni introducir el consumidor asíncrono antes de acordar su topología.
+
+**Alternativas.** Expiración perezosa sin worker; control solo optimista; tickets con numeración legible adicional; consumo RabbitMQ inmediato. Se desechan o difieren por complejidad, alcance o falta de ratificación.
+
+**Consecuencias.** Requiere pruebas de concurrencia e idempotencia sobre PostgreSQL real, incluyendo el replay exacto de los cuatro resultados terminales de compra y la no persistencia de reservas fallidas; el worker y el consumidor diferido deberán validarse en fases posteriores. La decisión queda sujeta a revisión grupal y a la ratificación del TTL y de la política de retención.
 
 ## Bitácora de implementación y pruebas
 
@@ -490,6 +516,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Tres microservicios y límites DDD | Seleccionados en planificación; ratificación grupal pendiente | Equipo | 18/11/2026 (propuesta) | Identity, Event y Sales |
 | Python/FastAPI, tres esquemas, JWT, ventas y pago simulado | Definidos en planificación; ratificación pendiente | Equipo | 18/11/2026 (propuesta) | ADR-005, ADR-006, ADR-012 a ADR-014 |
 | Contratos OpenAPI y Contract First | Artefactos propuestos en repo; aprobación grupal pendiente | Equipo | 22/11/2026 (registro) | `docs/contracts-etapa-1.md`, `docs/api/*`, `docs/events/*` |
+| Sales Service: inventario, reservas y expiración | Propuesta documentada para revisión grupal; sin implementar | Equipo | 02/12/2026 (propuesta) | ADR-021; specs `ticket-inventory` y `ticket-purchasing`; consumidor RabbitMQ diferido |
 | OpenSpec `etapa-1-core-ticketera` | Artefactos presentes; validación CLI reportada OK | Equipo | 22/11/2026 (registro) | No implica aprobación grupal ni implementación completa |
 | Desarrollo asistido por IA | Aplicado con alcance acotado a Event Service | Equipo | 22/11/2026 (registro) | Revisión humana obligatoria antes de integración |
 | Event Service Etapas 1–3 | Implementación parcial en `feature/event-service` | Equipo | 22/11/2026 (registro) | Commit `97515c6`; pendiente PR/revisión |
@@ -507,7 +534,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Evento asíncrono y RabbitMQ | Flujo básico validado en entorno aislado; integración real completa pendiente | Equipo | 22/11/2026 (registro) | `event.published.v1` publicado/consumido en smoke controlado (Etapa 7); faltan fallos/recuperación, topología definitiva Sales, consumidor real e idempotencia |
 | Saga y compensaciones | Pendiente de evaluación | Equipo | — | Solo si aparece una transacción distribuida que lo justifique |
 | Política de ramas, PR y merge | PR y CI propuestos; aplicación grupal por acordar | Equipo | — | `test` se usa como rama temporal de integración; no asumir protección de `main` |
-| TTL de reservas, estados de compra y roles privilegiados | Pendiente de detalle | Equipo | — | Resolver en `specs/` y `design.md` |
+| TTL de reservas, estados de compra y roles privilegiados | Propuesta de detalle en specs de Sales; ratificación pendiente | Equipo | 02/12/2026 (propuesta) | TTL inicial 600 s configurable, worker de expiración, pago rechazado `CANCELLED`; ver ADR-021 |
 | Pruebas, métricas y logging | Parcial en Event Service; CI pendiente | Equipo | 22/11/2026 (registro) | pytest/Ruff/pip check reportados; falta CI compartida |
 | Protección de ramas y responsables de aprobación | Pendiente de configuración | Equipo | — | No hay verificación de reglas obligatorias en GitHub |
 
@@ -516,7 +543,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
-- Las ADR-016 a ADR-020 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A, 6B y 7) y la propuesta de seguridad JWT/JWKS/auth interna; no reemplazan ni eliminan ADR previas.
+- Las ADR-016 a ADR-021 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A, 6B y 7), la propuesta de seguridad JWT/JWKS/auth interna y la propuesta de implementación del Sales Service; no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento
