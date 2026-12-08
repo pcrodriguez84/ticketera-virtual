@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -93,17 +94,28 @@ class Handler(BaseHTTPRequestHandler):
             )
             _json(self, HTTPStatus.OK, {"access_token": token, "token_type": "Bearer"})
             return
-        if parsed.path == "/token/service":
-            subject = str(body.get("sub", "sales-service"))
-            roles = body.get("roles", ["SERVICE"])
-            roles = roles if isinstance(roles, list) else ["SERVICE"]
+        if parsed.path == "/internal/v1/auth/service-token":
+            secret = os.getenv("JWKS_MOCK_EVENT_SECRET")
+            supplied = body.get("clientSecret")
+            if (
+                not secret
+                or body.get("clientId") != "event-service"
+                or not isinstance(supplied, str)
+                or not hmac.compare_digest(secret.encode(), supplied.encode())
+            ):
+                _json(self, HTTPStatus.UNAUTHORIZED, {"code": "UNAUTHORIZED"})
+                return
             token = _issue_token(
-                subject=subject,
-                roles=[str(r) for r in roles],
+                subject="event-service",
+                roles=["SERVICE"],
                 audience=INTERNAL_AUDIENCE,
-                ttl_seconds=int(body.get("ttl_seconds", 3600)),
+                ttl_seconds=120,
             )
-            _json(self, HTTPStatus.OK, {"access_token": token, "token_type": "Bearer"})
+            _json(
+                self,
+                HTTPStatus.OK,
+                {"accessToken": token, "tokenType": "Bearer", "expiresIn": 120},
+            )
             return
         _json(self, HTTPStatus.NOT_FOUND, {"error": "not_found"})
 

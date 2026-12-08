@@ -25,16 +25,11 @@ def _admin_database_url() -> str:
     url = os.getenv("EVENT_SERVICE_TEST_ADMIN_DATABASE_URL")
     if url:
         return url
-    user = os.getenv("POSTGRES_USER", "ticketera")
-    password = os.getenv("POSTGRES_PASSWORD", "ticketera_dev")
-    host = os.getenv("POSTGRES_HOST", "postgres")
-    port = os.getenv("POSTGRES_PORT", "5432")
-    db = os.getenv("POSTGRES_DB", "ticketera")
-    return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
+    pytest.skip("Explicit EVENT_SERVICE_TEST_ADMIN_DATABASE_URL required; no fallback")
 
 
 @pytest.fixture(scope="session")
-def migrated_database() -> dict:
+def migrated_database(request) -> dict:
     admin_url = _admin_database_url()
     admin_url_obj = make_url(admin_url)
     test_db = f"event_service_test_{uuid4().hex[:12]}"
@@ -50,6 +45,18 @@ def migrated_database() -> dict:
         pytest.skip(f"PostgreSQL test database unavailable: {exc}")
     finally:
         admin_engine.dispose()
+
+    def drop_test_db():
+        try:
+            with admin_engine.connect() as conn:
+                conn.execute(text(f'DROP DATABASE "{test_db}" WITH (FORCE)'))
+                assert not conn.scalar(
+                    text("SELECT 1 FROM pg_database WHERE datname=:db"), {"db": test_db}
+                )
+        finally:
+            admin_engine.dispose()
+
+    request.addfinalizer(drop_test_db)
 
     test_url = admin_url_obj.set(database=test_db).render_as_string(hide_password=False)
     os.environ["EVENT_SERVICE_DATABASE_URL"] = test_url
@@ -71,24 +78,6 @@ def migrated_database() -> dict:
 
     os.environ.pop("EVENT_SERVICE_DATABASE_URL", None)
     get_settings.cache_clear()
-    admin_engine = create_engine(
-        admin_url_obj.set(database="postgres"), isolation_level="AUTOCOMMIT"
-    )
-    try:
-        with admin_engine.connect() as conn:
-            conn.execute(
-                text(
-                    """
-                    SELECT pg_terminate_backend(pid)
-                    FROM pg_stat_activity
-                    WHERE datname = :db AND pid <> pg_backend_pid()
-                    """
-                ),
-                {"db": test_db},
-            )
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{test_db}"'))
-    finally:
-        admin_engine.dispose()
 
 
 @pytest.fixture

@@ -231,6 +231,30 @@ def test_publish_already_published_is_idempotent_no_sales_call(
     assert sales.calls == []
 
 
+def test_publish_auth_unavailable_no_mutation(client, migrated_database):
+    auth()
+    draft = client.post("/v1/events", json=event_payload()).json()
+    # Exercise real dependency wiring with no provisioned Identity credential.
+    del app.dependency_overrides[get_service_token_provider]
+    response = client.post(
+        f"/v1/events/{draft['id']}/publish", headers={"X-Correlation-ID": "p2"}
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "SERVICE_AUTH_UNAVAILABLE"
+    assert response.json()["correlationId"] == "p2"
+    with migrated_database["engine"].connect() as conn:
+        assert tuple(
+            conn.execute(
+                text(
+                    "SELECT status, version, published_at FROM events.events "
+                    "WHERE id=:id"
+                ),
+                {"id": draft["id"]},
+            ).one()
+        ) == ("DRAFT", 1, None)
+        assert conn.scalar(text("SELECT count(*) FROM events.outbox_messages")) == 0
+
+
 def test_publish_already_published_forbidden_for_other_user(client, migrated_database):
     auth(roles={"EVENT_OWNER"})
     created = client.post("/v1/events", json=event_payload()).json()

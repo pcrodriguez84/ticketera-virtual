@@ -17,9 +17,6 @@ from app.infrastructure.db.repositories.event_repository import (
 )
 from app.infrastructure.db.session import get_engine, get_session_factory
 from app.infrastructure.sales.readiness_http_client import HttpSalesReadinessClient
-from app.infrastructure.sales.service_token_provider import (
-    ConfiguredServiceTokenProvider,
-)
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
@@ -110,9 +107,12 @@ def get_current_service(
     token = _bearer_token(request)
     principal = verifier.verify(token, expected_audience=settings.jwt_internal_audience)
     roles = set(principal.roles)
-    if "SERVICE" not in roles:
+    if (
+        "SERVICE" not in (principal.claims.get("roles") or [])
+        or principal.subject != "sales-service"
+    ):
         raise AppError(
-            status_code=403, code="FORBIDDEN", message="Service role required"
+            status_code=403, code="FORBIDDEN", message="Service not authorized"
         )
     if not principal.subject.strip():
         raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
@@ -145,8 +145,8 @@ def get_event_repository(session: DbSessionDep) -> EventRepository:
 EventRepositoryDep = Annotated[EventRepository, Depends(get_event_repository)]
 
 
-def get_service_token_provider(settings: SettingsDep) -> ServiceTokenProvider:
-    return ConfiguredServiceTokenProvider(settings)
+def get_service_token_provider(request: Request) -> ServiceTokenProvider:
+    return request.state.service_tokens
 
 
 ServiceTokenProviderDep = Annotated[

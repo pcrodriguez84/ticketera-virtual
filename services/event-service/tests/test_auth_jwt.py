@@ -210,7 +210,9 @@ def test_user_token_rejected_on_internal_endpoint(auth_client, rsa_keys):
 
 def test_service_token_allows_internal_endpoint(auth_client, rsa_keys):
     private_pem, _ = rsa_keys
-    token = make_token(private_pem, roles=["SERVICE"], aud="ticketera-internal")
+    token = make_token(
+        private_pem, roles=["SERVICE"], aud="ticketera-internal", sub="sales-service"
+    )
     resp = auth_client.get(
         f"/internal/v1/events/{uuid4()}", headers={"Authorization": f"Bearer {token}"}
     )
@@ -228,6 +230,25 @@ def test_missing_token_rejected(auth_client):
         },
     )
     assert resp.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("subject", "roles", "audience", "status"),
+    [
+        ("event-service", ["SERVICE"], "ticketera-internal", 403),
+        (" sales-service ", ["SERVICE"], "ticketera-internal", 403),
+        ("sales-service", ["ADMIN"], "ticketera-internal", 403),
+        ("sales-service", ["SERVICE"], ["ticketera-api", "ticketera-internal"], 401),
+    ],
+)
+def test_internal_authorization(
+    auth_client, rsa_keys, subject, roles, audience, status
+):
+    token = make_token(rsa_keys[0], sub=subject, roles=roles, aud=audience)
+    response = auth_client.get(
+        f"/internal/v1/events/{uuid4()}", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == status
 
 
 def test_other_owner_cannot_patch(auth_client, rsa_keys):

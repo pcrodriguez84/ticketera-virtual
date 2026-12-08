@@ -24,9 +24,21 @@ class TokenPrincipal:
     claims: dict[str, Any]
 
 
+class _TrustedKeySet(PyJWKClient):
+    def get_signing_keys(self, refresh=False):
+        # Failure to load usable public keys is infrastructure failure. A
+        # missing kid *after* a successful lookup remains a token error.
+        try:
+            return super().get_signing_keys(refresh)
+        except Exception:
+            raise AppError(
+                503, "AUTH_UNAVAILABLE", "Authentication provider unavailable"
+            ) from None
+
+
 @lru_cache(maxsize=8)
 def _get_cached_jwk_client(jwks_url: str, lifespan: int, timeout: float) -> PyJWKClient:
-    return PyJWKClient(
+    return _TrustedKeySet(
         jwks_url,
         cache_jwk_set=True,
         lifespan=lifespan,
@@ -44,7 +56,10 @@ class JWKSClient:
 
     def _get_client(self) -> PyJWKClient:
         jwks_url = self._settings.jwt_jwks_url.strip()
-        if not jwks_url:
+        if (
+            not self._settings.internal_url_allowed(jwks_url)
+            or self._settings.jwt_jwks_cache_ttl_seconds < 1
+        ):
             raise AppError(
                 status_code=503,
                 code="AUTH_UNAVAILABLE",
@@ -104,6 +119,13 @@ class JWTVerifier:
             )
 
         try:
+            header = jwt.get_unverified_header(token)
+            if (
+                header.get("alg") != "RS256"
+                or not isinstance(header.get("kid"), str)
+                or not header["kid"].strip()
+            ):
+                raise jwt.InvalidTokenError()
             signing_key = self._jwks_client.get_signing_key(token)
             claims = jwt.decode(
                 token,
@@ -117,6 +139,7 @@ class JWTVerifier:
                     "verify_exp": True,
                     "verify_iss": True,
                     "verify_aud": True,
+                    "strict_aud": True,
                 },
             )
         except AppError:
@@ -135,8 +158,8 @@ class JWTVerifier:
             ) from exc
 
         roles = self._extract_roles(claims)
-        subject = str(claims.get("sub", "")).strip()
-        if not subject:
+        subject = claims["sub"]
+        if not subject.strip():
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Invalid token"
             )

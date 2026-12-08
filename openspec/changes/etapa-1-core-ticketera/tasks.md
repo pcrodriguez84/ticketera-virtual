@@ -206,4 +206,19 @@ P0 documentado en `1e83d0c`; P1 autorizada y verificada para emisión en Identit
 - [ ] ID-G.10 Aprovisionar credenciales por entorno (`SecretStr`), sin secretos versionados, y verificar HTTPS/TLS fuera del entorno local aislado.
 - [ ] ID-G.11 Registrar evidencia de pruebas/Ruff y solicitar revisión grupal; commit, push, PR o merge requieren autorización independiente.
 
+**P2 — evidencia parcial de Event (08/12/2026).** ID-G.7/.8/.9: el proveedor
+consume el contrato de ID-AUTH-11/12 (S37–S45); `test_identity_token_provider`
+prueba respuesta firmada, credenciales rechazadas y errores sanitizados. Para
+ID-AUTH-13 (S46–S51), ver `test_auth_jwt`, `test_internal_events_api` y
+`test_jwks_cache`: sujeto autorizado, audiencias, roles, expiración y distinción
+entre token inválido y JWKS indisponible. Para ID-AUTH-14 (S52–S57), ver
+`test_identity_token_provider` y `test_sales_readiness_http_client`: caché,
+margen, single-flight de éxito/fallo, timeout, replay condicional único y
+denegación de HTTP en demo. La regresión de publicación comprueba DRAFT,
+versión, publishedAt y outbox sin cambios ante fallo de autenticación.
+ID-G.10/.11: configuración y evidencia local en
+`services/event-service/integration/README.md` (149 aprobadas); TLS operativo,
+aprovisionamiento, Sales y validación integral pendientes. Esta evidencia no
+cierra ninguna casilla compartida ni modifica la ratificación de ADR-022.
+
 **Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. ID-G.7/.8 siguen sin implementar. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.

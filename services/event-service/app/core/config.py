@@ -1,12 +1,15 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="EVENT_SERVICE_", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="EVENT_SERVICE_", extra="ignore", hide_input_in_errors=True
+    )
 
     service_name: str = "event-service"
     environment: Literal["local", "test", "demo"] = "local"
@@ -26,7 +29,27 @@ class Settings(BaseSettings):
 
     sales_base_url: str = "http://sales-service:8000"
     sales_readiness_timeout_seconds: float = 3.0
-    service_token: str = ""
+    identity_base_url: str = ""
+    internal_client_secret: SecretStr | None = Field(default=None, repr=False)
+    identity_token_timeout_seconds: float = Field(
+        default=3.0, gt=0, allow_inf_nan=False
+    )
+
+    def internal_url_allowed(self, url: str) -> bool:
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return False
+        return bool(
+            parts.hostname
+            and parts.username is None
+            and not parts.query
+            and not parts.fragment
+            and (
+                parts.scheme == "https"
+                or (parts.scheme == "http" and self.environment in ("local", "test"))
+            )
+        )
 
     rabbitmq_url: str = "amqp://guest:guest@rabbitmq:5672/%2F"
     rabbitmq_exchange: str = "ticketera.events"
