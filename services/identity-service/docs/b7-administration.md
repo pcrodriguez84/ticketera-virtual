@@ -1,6 +1,61 @@
-# B7 — Administración de roles (implementado y validado, revisión previa al commit)
+# B7 — Administración de roles (implementado, validado y especificación archivada)
 
-## Estado y alcance
+## Estado actual — consolidación y archivado 2026-12-08
+
+La implementación B7 corresponde al commit publicado
+`9358598e6cbcf3856064e7b16c47db03e3869c89`. El **COMMIT 1 local** de cierre B6
+R-01/R-04 ya realizado es `fd3d75c565ebf361c30136541056bac98d98f404`.
+Este BUILD B solo consolida/archiva B7 y actualiza documentación: el **COMMIT 2
+todavía no se ejecutó**, no hay staging ni PUSH.
+
+El 2026-12-08 se ejecutó OpenSpec **2.0.0**, mediante la operación oficial
+`openspec archive identity-admin-role-management --yes --json`, sin sync previo:
+
+- Change archivado: [2026-12-08-identity-admin-role-management](../../../openspec/changes/archive/2026-12-08-identity-admin-role-management/).
+- Spec principal creada: [identity-role-administration/spec.md](../../../openspec/specs/identity-role-administration/spec.md).
+- Capacidad: **identity-role-administration**, **11 requisitos y 42 escenarios**.
+- **14/14 tareas completas**, conservadas en el tasks.md archivado.
+- Consolidación: once requisitos añadidos, cero modificados/eliminados/renombrados.
+- Equivalencia normativa exacta: Purpose y cuerpos de requisitos/escenarios
+  conservados; solo cambia la estructura delta a formato de spec principal.
+- B7 ya no aparece entre los changes activos; no se altera etapa-1-core-ticketera.
+
+### Integridad y validaciones del archivado
+
+Los cinco artefactos se movieron íntegros, sin editar su redacción original. SHA256
+idénticos antes/después:
+
+| Artefacto relativo al change | SHA256 |
+| --- | --- |
+| .openspec.yaml | `c9658ff01ea200222055d94243e573d3c74ea9e8b35ad3ebedd3d4b8bf61e7b5` |
+| proposal.md | `8974b1ba286601fc63769ee9b7fc702304bbfd76b1a7404d23aadad65a043512` |
+| design.md | `44797ee97b6f3ae1cc6827e16ff2bb7ff8ca259b443ece13de24758826b94f0e` |
+| tasks.md | `ec20079cd7b344bd86e7e03cf45464eddaea14bfba5e798759143b32db749f5d` |
+| specs/identity-role-administration/spec.md | `a264b7a73140c2618ffe223510c66c6175c8ed1d8b703d23f78f822d62135082` |
+
+`openspec validate identity-role-administration --type spec --strict`: correcto.
+`openspec validate --archived --strict`: **1 passed, 0 failed**. El contenido de
+la spec principal coincide exactamente con la previsualización validada. No se
+modificaron código, contratos compartidos, Docker/Compose, migraciones ni otras
+capacidades. El HEAD sigue en COMMIT 1; los cambios quedan para revisión del commit 2.
+También pasaron git diff --check y la revisión de whitespace de archivos nuevos.
+El hash agregado de los otros **236 archivos protegidos** coincide con el previo;
+historial, enlaces locales e inventario verificados, sin patrones de secretos
+identificados. Inventario lógico: cinco movimientos íntegros, una spec nueva y
+cinco documentos modificados. Sin staging, Git los muestra como cinco bajas,
+seis nuevos sin seguimiento y cinco modificaciones: **16 rutas**, no cambios extra.
+
+La evidencia histórica B7 permanece en **1117 offline y 20 reales en 34,96 s**.
+El cierre posterior R-01/R-04 se acredita por separado en
+[b6-coordinator-review.md](b6-coordinator-review.md): 1219 offline, 24 negativos de
+setup y 20 PostgreSQL/HTTP en 24,68 s. No se atribuyen esas ejecuciones al archivado.
+Se mantienen los límites documentados de R-04 y del runtime B3.
+
+## Estado y alcance del BUILD original (histórico)
+
+Los apartados siguientes preservan decisiones, fallos, evidencias y propuesta de
+commit originales. Sus referencias a pendientes, change activo o revisión previa
+describen aquella etapa; el estado actual y las rutas están registrados arriba.
 
 Base: feature/identity-service, HEAD cefde945d7f3ba01bbb85b2721200bcbfa8c0368.
 El responsable aprobó el contrato B7 y este BUILD funcional. Los seis archivos

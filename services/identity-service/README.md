@@ -19,11 +19,10 @@ satisfactorio: no se afirman fallos dobles espontáneos de PostgreSQL ni validac
 exhaustiva del runtime B3. Ver `docs/b6-coordinator-review.md` para imagen, RUN_ID,
 primera corrida fallida, corrección y límites. La evidencia real procede del
 usuario en Docker Desktop/PostgreSQL 17; OpenCode no ejecutó Docker/PostgreSQL.
-El procedimiento PowerShell se conserva para futuras reproducciones. El commit 1
-está pendiente de revisión/autorización; no se sincronizó ni archivó OpenSpec B7.
-El resumen B7 siguiente conserva el estado de su cierre original; sus referencias
-a R-01/R-04 pendientes son históricas y no prevalecen sobre este cierre posterior.
-La documentación y metadatos propios del segundo commit se actualizan en otra fase.
+El procedimiento PowerShell se conserva para futuras reproducciones. El COMMIT 1
+local ya realizado es `fd3d75c565ebf361c30136541056bac98d98f404`. El archivado B7
+se realizó después, en el BUILD B documental; el COMMIT 2 y su publicación siguen
+pendientes de revisión/autorización. La evidencia original B7 se conserva separada.
 
 ## B7 — administración implementada y validación completada
 
@@ -52,8 +51,15 @@ regresiones nuevas son offline; la tercera corrida real acreditó los 20 casos.
 También se corrigió el negativo que aprobaba por INTERNAL_ERROR genérico. Ver
 `docs/b7-integration-diagnostics.md` para el procedimiento y
 `docs/b7-precommit-review.md` para imagen/proyecto, alcance y propuesta de commit.
-OpenSpec B7: **14/14 tareas completas**, pendiente de revisión y autorización del
-commit. R-01/R-04 de B6 continúan pendientes independientes.
+OpenSpec B7 fue consolidado y archivado el **2026-12-08** con OpenSpec **2.0.0**:
+[capacidad principal identity-role-administration](../../openspec/specs/identity-role-administration/spec.md),
+**11 requisitos y 42 escenarios**;
+[change archivado](../../openspec/changes/archive/2026-12-08-identity-admin-role-management/)
+con **14/14 tareas completas** y cinco artefactos íntegros. La operación oficial
+archive aplicó la delta sin sync previo; validaciones estrictas correctas y
+equivalencia normativa exacta. Implementación B7 publicada en 9358598; cierre B6
+en COMMIT 1 fd3d75c; el futuro COMMIT 2 incluye solo consolidación/archivo y sus
+metadatos documentales. No se modifican reglas B7 ni contratos por este archivo.
 
 Microservicio Python 3.12/FastAPI con repositorio PostgreSQL 17/SQLAlchemy,
 transacciones y registro público conforme a `docs/api/identity-openapi.yaml`:

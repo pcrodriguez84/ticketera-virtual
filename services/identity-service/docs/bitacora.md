@@ -1,5 +1,49 @@
 # Bitácora local — Identity Service
 
+## 2026-12-08 — BUILD B: capacidad de roles B7 consolidada y change archivado
+
+Precondiciones verificadas: feature/identity-service, HEAD exacto
+`fd3d75c565ebf361c30136541056bac98d98f404` (COMMIT 1 de cierre R-01/R-04), árbol e
+índice limpios, OpenSpec 2.0.0, B7 activo con 14/14 tareas, validación strict
+correcta, spec principal y destino de archivo ausentes. Se registraron los hashes
+de los cinco artefactos y la previsualización confirmó once requisitos añadidos,
+42 escenarios, ningún cambio normativo ni colisión con otras capacidades.
+
+Se ejecutó exclusivamente la operación oficial
+`openspec archive identity-admin-role-management --yes --json`, sin sync previo.
+Resultado: archivado como **2026-12-08-identity-admin-role-management** en
+`openspec/changes/archive/2026-12-08-identity-admin-role-management/`;
+spec principal creada en `openspec/specs/identity-role-administration/spec.md`.
+La capacidad **identity-role-administration** contiene **11 requisitos y 42
+escenarios**. B7 salió de activos y conserva **14/14 tareas** en su archivo.
+La operación reportó 11 añadidos, 0 modificados, 0 eliminados y 0 renombrados.
+
+Los cinco hashes SHA256 coinciden antes/después; tabla de integridad en
+b7-administration.md. La spec principal coincide con la previsualización y los
+cuerpos normativos son idénticos a la delta. `openspec validate
+identity-role-administration --type spec --strict` correcto;
+`openspec validate --archived --strict`: **1 passed, 0 failed**. Se conserva
+etapa-1-core-ticketera y sus capacidades sin modificaciones.
+
+Actualizados únicamente los cinco documentos autorizados: b7-administration.md,
+b7-integration-diagnostics.md, b7-precommit-review.md, README y esta bitácora.
+El informe previo mantiene su inventario original B7 y se identifica como
+histórico; los estados/evidencias B6, R-01/R-04 y B7 no se borran ni se suman.
+Las 1117 offline/20 reales B7 y 1219 offline/24 negativos setup/20 reales del cierre
+B6 conservan su procedencia: no se reejecutaron por este cambio documental.
+
+El HEAD permanece en COMMIT 1; este BUILD B prepara el **COMMIT 2** separado,
+`docs(identity): consolidar y archivar especificacion de roles B7`. No se realiza
+staging, COMMIT 2 ni PUSH. Sin cambios Python, contratos compartidos, Docker,
+Compose, migraciones u otros microservicios; sin ejecución Docker/PostgreSQL.
+Verificación final de alcance: los otros 236 archivos mantienen su hash agregado;
+cinco hashes de artefactos idénticos y spec principal igual a la previsualización.
+Se comprobaron los enlaces locales, el historial original íntegro y ausencia de
+patrones de secretos. git diff --check correcto, incluidos nuevos. Inventario:
+cinco movimientos, una spec nueva y cinco documentos modificados; son 16 rutas
+en el estado Git sin staging (cinco bajas, seis nuevos y cinco modificaciones).
+El índice sigue vacío y HEAD fd3d75c intacto, pendiente de revisión del commit 2.
+
 ## 2026-12-08 — BUILD A: cierre documental R-01/R-04 autorizado
 
 El usuario aprobó formalizar el cierre utilizando la segunda integración real

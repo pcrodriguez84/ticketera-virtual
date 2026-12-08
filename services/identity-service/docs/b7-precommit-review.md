@@ -1,5 +1,31 @@
 # B7 — Informe previo al commit único
 
+## Nota actual de trazabilidad — archivado el 2026-12-08
+
+**Este informe se conserva como registro histórico del inventario B7 aprobado**,
+implementado en `9358598e6cbcf3856064e7b16c47db03e3869c89`. Las rutas activas,
+estados Git, propuesta de mensaje y lista de 41 archivos que aparecen más abajo
+describen aquella revisión; **no son el inventario del futuro COMMIT 2**.
+
+OpenSpec **2.0.0** archivó el change mediante
+`openspec archive identity-admin-role-management --yes --json`, sin sync previo:
+
+- Ruta: [openspec/changes/archive/2026-12-08-identity-admin-role-management/](../../../openspec/changes/archive/2026-12-08-identity-admin-role-management/).
+- Capacidad principal: [identity-role-administration](../../../openspec/specs/identity-role-administration/spec.md).
+- **11 requisitos, 42 escenarios y 14/14 tareas completas**.
+- Los cinco artefactos mantienen sus hashes originales; la equivalencia normativa
+  con la spec principal es exacta. Registro de hashes en b7-administration.md.
+- Validación estricta de spec correcta y validación de archivados **1 passed,
+  0 failed**; B7 ya no figura entre los changes activos.
+
+El cierre posterior de los pendientes B6 R-01/R-04 está realizado en el COMMIT 1
+local `fd3d75c565ebf361c30136541056bac98d98f404`. No se reescriben aquí sus estados
+históricos ni las evidencias originales; el estado vigente se consulta en
+b6-coordinator-review.md. Este BUILD B conserva ese HEAD e índice vacío, sin PUSH.
+El COMMIT 2 documental se propondrá como
+`docs(identity): consolidar y archivar especificacion de roles B7` y todavía no
+se ejecutó. No se agregaron cambios funcionales ni se repitió la integración real.
+
 ## Estado final y autorización
 
 Registro: 2026-12-08. Change `identity-admin-role-management`, schema `spec-driven`:

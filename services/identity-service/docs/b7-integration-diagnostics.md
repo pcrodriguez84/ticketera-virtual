@@ -1,6 +1,29 @@
 # B7 — Reejecución diagnóstica segura desde Docker Desktop
 
-## Propósito y límites
+## Estado actual — B7 consolidado y archivado el 2026-12-08
+
+Capacidad principal: [identity-role-administration](../../../openspec/specs/identity-role-administration/spec.md),
+**11 requisitos y 42 escenarios**. Change:
+[2026-12-08-identity-admin-role-management](../../../openspec/changes/archive/2026-12-08-identity-admin-role-management/),
+con sus cinco artefactos íntegros y **14/14 tareas completas**.
+
+OpenSpec **2.0.0** completó `archive identity-admin-role-management --yes --json`,
+sin sync previo. Validación estricta de la capacidad correcta; validación de
+archivados **1 passed, 0 failed**; equivalencia normativa exacta y hashes de los
+cinco artefactos conservados. Registro de hashes y alcance en b7-administration.md.
+
+El cierre R-01/R-04 corresponde al COMMIT 1 local
+`fd3d75c565ebf361c30136541056bac98d98f404`; evidencia y límites en
+b6-coordinator-review.md. Este archivado es un BUILD documental separado y queda
+pendiente del **COMMIT 2**, sin staging ni PUSH. No se ejecutaron Docker/PostgreSQL
+ni nuevas pruebas funcionales por efecto del archivado.
+
+Se conserva a continuación el procedimiento y la evidencia originales B7 para
+trazabilidad y futuras reproducciones. Las afirmaciones sobre R-01/R-04 pendientes
+describen el cierre histórico de B7, no su estado posterior al COMMIT 1. Las cifras
+1117 offline/20 reales B7 no se sustituyen por los resultados posteriores de B6.
+
+## Propósito y límites del procedimiento original (histórico)
 
 **Estado final:** tercera integración real satisfactoria, ejecutada por el usuario
 con PostgreSQL 17 en Docker Desktop: **20 passed in 34.96s**, cero fallos/errores.
