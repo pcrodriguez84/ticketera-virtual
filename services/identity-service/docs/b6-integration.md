@@ -45,6 +45,46 @@ la construcción posterior por el usuario, no para OpenCode en esta revisión.
 `.dockerignore` excluye Git, venv, secretos, PEM, caches y archivos temporales por
 allowlist. No se modifican las dependencias del entorno OpenCode.
 
+#### Entorno local reproducible para pruebas offline B6
+
+El runner B6 (`integration/runner.py`) verifica versiones exactas antes de
+cualquier ejecución: Python 3.12 y `alembic==1.20.1`, `SQLAlchemy==2.1.9`,
+`psycopg==3.3.9`, `psycopg-binary==3.3.9`. Las pruebas offline de
+`tests/infrastructure/` importan ese runner, por lo que un venv resuelto solo
+desde `pyproject.toml` puede fallar con `invalid_contract` si PyPI entrega un
+patch posterior (por ejemplo SQLAlchemy 2.1.10). No se debe relajar esa
+comprobación: es una garantía de procedencia del runtime B6.
+
+`integration/docker/requirements.in` es la fuente de verdad de esas versiones.
+No se puede pasar directamente como constraints (`pip install -c ...`): pip 26
+rechaza las declaraciones con extras (`ERROR: Constraints cannot have extras`)
+por `psycopg[binary]==3.3.9`. La alternativa reproducible mínima, sin duplicar
+la lista de versiones, es instalar las dependencias del servicio y luego aplicar
+ese archivo como requirements:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install '.[dev]'
+.venv/bin/python -m pip install -r integration/docker/requirements.in
+.venv/bin/python -m pip check
+.venv/bin/python - <<'PY'
+from importlib.metadata import version
+print((version("alembic"), version("sqlalchemy"), version("psycopg"), version("psycopg-binary")))
+PY
+```
+
+Debe imprimir `('1.20.1', '2.1.9', '3.3.9', '3.3.9')`. Desde la raíz del
+servicio, las pruebas offline se ejecutan con ese intérprete:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest -ra -p no:cacheprovider
+```
+
+En PowerShell, sustituir `.venv/bin/python` por `.venv\Scripts\python.exe`. No
+se instala nada global ni se modifican las versiones declaradas en
+`pyproject.toml`.
+
 ## Compose, orden de arranque y secretos
 
 El Compose es **solo** `integration/compose.yaml`, nunca el raíz. Cinco servicios:

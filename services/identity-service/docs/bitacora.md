@@ -1305,3 +1305,54 @@ de excepción, reemplazado por tipos específicos. Persiste solo Starlette/HTTPX
 - No hubo Docker, PostgreSQL, conexiones reales, instalación, commit, push, merge o
   cambio de rama. Sin archivos fuera de los doce autorizados; componentes protegidos
   intactos. Detenerse para revisión antes de cierre/commit y sin avanzar de incremento.
+
+## 2026-12-08 — Línea base integrada y corrección de drift de SQLAlchemy en B6
+
+### Contexto y autorización
+
+Con `integration/etapa-1` en HEAD `9a683e9` (merges de Identity y Sales), se
+ejecutó una línea base con venvs independientes: Event 114/114, Sales 221/221,
+Identity 887/889. Las dos fallas de Identity
+(`test_cli_real_execution_blocked[run]` y
+`test_child_import_collection_and_real_pytest_adapter_offline`) terminaban con
+`{"code":"invalid_contract"}`. Se autorizó diagnosticar y corregir el entorno
+sin tocar lógica, `runner.py`, pruebas, expectativas ni `pyproject.toml`.
+
+### Causa raíz
+
+`integration/runner.py` exige versiones exactas antes de ejecutar:
+`alembic==1.20.1`, `SQLAlchemy==2.1.9`, `psycopg==3.3.9` y
+`psycopg-binary==3.3.9`. El venv de línea base resolvió `SQLAlchemy==2.1.10`
+(permitido por `sqlalchemy>=2.0,<3.0`), por lo que `runner.versions()` lanzó
+`ValueError`; `main()` lo tradujo a `INVALID_CONTRACT`. El comando `bootstrap`
+no pasaba por ese preflight y por eso su variante sí era correcta. No fue un
+defecto de código ni una expectativa errónea: `docs/migrations.md` y
+`integration/docker/requirements.in` fijan 2.1.9, y `docs/b6-integration.md`
+registraba 887 pruebas aprobadas con ese pin.
+
+### Corrección aplicada
+
+Se instaló `SQLAlchemy==2.1.9` en el venv existente de Identity. Para el
+procedimiento reproducible se verificó que `pip install -c
+integration/docker/requirements.in` **no** es compatible con pip 26 por los
+extras (`ERROR: Constraints cannot have extras`). La alternativa documentada es
+instalar `.[dev]` y luego `pip install -r integration/docker/requirements.in`,
+reutilizando el archivo sin duplicar versiones. Se documentó en
+`docs/b6-integration.md`. No se modificó código, pruebas, expectativas ni
+`pyproject.toml`.
+
+### Resultados reales
+
+- `runner.versions()`: `('1.20.1','2.1.9','3.3.9','3.3.9')`.
+- Pruebas afectadas: 3 passed en 2.50 s (incluye `[run]` y `[bootstrap]`).
+- Suite completa Identity: 889 passed, 1 warning (Starlette/HTTPX) en 36.03 s.
+- Ruff: `All checks passed!`; `pip check`: sin conflictos.
+- Freeze original preservado y freeze post-pin difiere solo en
+  `SQLAlchemy 2.1.10 → 2.1.9`.
+- Working tree: solo cambios documentales autorizados; sin commits ni push.
+
+### Límites
+
+No se ejecutaron B6 real, PostgreSQL, RabbitMQ, Docker ni E2E. La corrección es
+de entorno; la reproducibilidad en venvs nuevos depende de aplicar el
+procedimiento documentado.
