@@ -43,13 +43,13 @@ Los siguientes contratos son **borradores de acuerdo**, no interfaces implementa
 | Cliente → sales-service | HTTP REST | `PUT /v1/events/{id}/inventory`, `GET /v1/events/{id}/availability`, `POST /v1/reservations`, `POST /v1/purchases`, `GET /v1/purchases/{id}` | Configurar y vender entradas |
 | event-service → sales-service | HTTP REST interno | `GET /internal/v1/events/{id}/inventory-readiness` | Verificar que el inventario está listo antes de publicar |
 | sales-service → event-service | HTTP REST interno | `GET /internal/v1/events/{id}` | Validar estado y datos básicos antes de crear una reserva |
-| event-service → RabbitMQ → sales-service | Evento JSON versionado | `event.published.v1` | Actualizar proyección local de eventos publicados, con consumo idempotente |
+| event-service → RabbitMQ → sales-service | Evento JSON versionado | `event.published.v1` | Actualizar proyección local de eventos publicados, con consumo idempotente (**diferido en la primera implementación de Sales; la reserva revalida el estado por HTTP**) |
 
 La identidad se comunica con las APIs mediante **JWT firmado RS256**: los servicios validan localmente firma, expiración, audiencia, emisor y rol, sin invocar a `identity-service` por cada request. Las llamadas HTTP internas requieren autenticación de servicio y timeout. Los identificadores de usuario/evento se intercambian como referencias, **no como acceso directo a bases ajenas**. Las rutas públicas anteriores corresponden a cada servicio: no hay un gateway decidido.
 
-**Contrato de compra:** toda petición `POST /v1/reservations` y `POST /v1/purchases` usa `Idempotency-Key`. Reservar un asiento numerado exige exclusión mutua efectiva en PostgreSQL; reservar cupos no numerados exige decremento atómico controlado por capacidad. Una compra solo se confirma desde una reserva vigente; el pago se simula. El resultado repetido con la misma clave y el mismo cuerpo es estable; reutilizar la clave con otro cuerpo devuelve conflicto. La reserva expirada libera capacidad. El broker **no** sustituye el control transaccional de inventario.
+**Contrato de compra:** toda petición `POST /v1/reservations` y `POST /v1/purchases` usa `Idempotency-Key`. Reservar un asiento numerado exige exclusión mutua efectiva en PostgreSQL; reservar cupos no numerados exige decremento atómico controlado por capacidad. Una compra solo se confirma desde una reserva vigente del mismo cliente; el pago se simula localmente. La idempotencia de reservas persiste solo creaciones exitosas: un fallo no registra la clave y el reintento reevalúa. La idempotencia de compras persiste los resultados terminales `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD`, y su replay reproduce el mismo estado HTTP y cuerpo lógico sin repetir operaciones. Reutilizar la clave con otro cuerpo devuelve conflicto. La reserva expirada libera capacidad. El broker **no** sustituye el control transaccional de inventario.
 
-**Contrato asíncrono:** el mensaje `event.published.v1` contiene `messageId`, `eventId`, `version`, `occurredAt` y datos mínimos publicados. El consumidor descarta duplicados y versiones antiguas; un retraso del mensaje nunca autoriza a vender un evento no publicado (la creación de reservas sigue validando el estado actual mediante HTTP). La publicación confiable mediante outbox se evaluará en el diseño.
+**Contrato asíncrono:** el mensaje `event.published.v1` contiene `messageId`, `eventId`, `version`, `occurredAt` y datos mínimos publicados. El consumidor descarta duplicados y versiones antiguas; un retraso del mensaje nunca autoriza a vender un evento no publicado (la creación de reservas sigue validando el estado actual mediante HTTP). La publicación confiable mediante outbox se evaluará en el diseño. **En la primera implementación de Sales el consumidor queda diferido; las reservas validan el estado actual del evento por HTTP interno.**
 
 Los contratos con ejemplos JSON, errores, reglas de autorización, temporización y matrices de integración se detallan en el documento de trabajo complementario **`docs/contracts-etapa-1.md`**. Su ratificación y versionado como OpenAPI/esquemas de eventos será tarea de `design` y `tasks`, no de este `proposal` por sí solo.
 
@@ -83,16 +83,19 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 - Sala de espera/colas masivas, devoluciones, búsqueda avanzada y stress test (Etapa III).
 - Integración con pasarela de pago real y servicios separados de pagos/notificaciones.
 - API Gateway como componente obligatorio de la Etapa I; Saga o transacciones distribuidas sin necesidad comprobada.
+- Consumo idempotente de `event.published.v1` en Sales para la primera implementación (diferido; el contrato asíncrono se conserva).
 
 ## Decisions Confirmed and Details to Specify
 
 **Confirmado:** Python 3.12 + FastAPI; exactamente tres microservicios (`identity`, `event`, `sales`); PostgreSQL 17 con esquemas `identity`, `events`, `sales`; Contract First con YAML OpenAPI; REST + RabbitMQ desde Etapa I; JWT RS256 con RBAC; combinación de bloqueos/actualizaciones atómicas e idempotencia; simulación de pagos dentro de Sales; bitácora HTTP en middleware con JSON a stdout y `correlation_id`; pytest + Ruff + pruebas de integración/contrato + GitHub Actions y PR revisados.
 
+**Propuesta de implementación de Sales (pendiente de revisión grupal):** inventario `GENERAL` con contador `available` y decremento condicional atómico; inventario `NUMBERED` con una fila por asiento, bloqueo `FOR UPDATE` y unicidad; alta masiva de asientos por lotes; reservas `HELD` con TTL configurable (600 s inicial propuesto) y expiración mediante worker periódico transaccional; idempotencia de reservas solo para creaciones exitosas y resultados terminales de compra persistidos; Event consultado fuera de la transacción con mapeo `404 EVENT_NOT_FOUND`/`503 EVENT_SERVICE_UNAVAILABLE`; historial reconstruible desde reservas/compras con estado actual en el asiento; pago rechazado deja la reserva `CANCELLED` y libera inventario; tickets identificados por UUID; consumo de `event.published.v1` diferido en esta implementación.
+
 **Pendiente de precisar en `specs`/`design` (sin reinterpretar los ADR):**
 
 1. Contratos HTTP concretos y su validación respecto de OpenAPI; autenticación de llamadas internas.
 2. Esquema JSON/versionado de `event.published.v1`, reintentos y garantía de publicación, incluida evaluación de outbox.
-3. Política de alta de administradores/event owners, TTL y expiración de reservas, estados de compra y límites de cantidad.
+3. Política de alta de administradores/event owners, ratificación del TTL (propuesto 600 s) y worker de expiración, estados de compra y límites de cantidad.
 4. Modelo de datos, migraciones, permisos PostgreSQL por servicio y errores de simultaneidad.
 5. Detalles de JWT (expiración, audiencias, rotación de claves, revocación), retención de logs y workflow CI.
 6. Revisión grupal y aplicación de los documentos en Git; ninguna decisión confirma una implementación existente.

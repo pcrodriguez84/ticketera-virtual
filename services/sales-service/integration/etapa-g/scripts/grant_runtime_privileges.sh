@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${ETAPA_G_ADMIN_PASSWORD:?missing admin password}"
+
+export PGPASSWORD="$ETAPA_G_ADMIN_PASSWORD"
+
+psql \
+  --host=postgres-etapa-g \
+  --username=etapa_g_admin \
+  --dbname=postgres \
+  --set=ON_ERROR_STOP=1 \
+  <<'SQL'
+\connect event_service
+REVOKE ALL ON SCHEMA events FROM PUBLIC;
+REVOKE CREATE ON SCHEMA events FROM PUBLIC;
+REVOKE CREATE ON SCHEMA events FROM event_app;
+GRANT USAGE ON SCHEMA events TO event_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA events TO event_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA events TO event_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE event_migrator IN SCHEMA events
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO event_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE event_migrator IN SCHEMA events
+  GRANT USAGE, SELECT ON SEQUENCES TO event_app;
+
+\connect sales_service
+REVOKE ALL ON SCHEMA sales FROM PUBLIC;
+REVOKE CREATE ON SCHEMA sales FROM PUBLIC;
+REVOKE CREATE ON SCHEMA sales FROM sales_app;
+GRANT USAGE ON SCHEMA sales TO sales_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA sales TO sales_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA sales TO sales_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE sales_migrator IN SCHEMA sales
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO sales_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE sales_migrator IN SCHEMA sales
+  GRANT USAGE, SELECT ON SEQUENCES TO sales_app;
+SQL

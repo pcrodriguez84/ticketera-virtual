@@ -3,8 +3,13 @@ services:
     build:
       context: .
       dockerfile: .devcontainer/Dockerfile
+    user: root
+    entrypoint: ["/usr/local/share/docker-init.sh"]
     volumes:
       - .:/workspace
+      - /var/run/docker.sock:/var/run/docker-host.sock
+    environment:
+      DOCKER_HOST: "unix:///var/run/docker.sock"
     working_dir: /workspace
     command: sleep infinity
   demo-api:
