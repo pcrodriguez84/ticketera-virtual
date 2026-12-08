@@ -1,0 +1,231 @@
+"""Real TCP HTTP to Uvicorn and real PostgreSQL. No dependency overrides."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from uuid import UUID, uuid4
+
+import httpx
+import jwt
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+
+from app.infrastructure.db.models import UserModel, UserRoleModel
+from app.infrastructure.passwords import PBKDF2PasswordHasher
+from integration.compose_runtime import (
+    APPLICATION,
+    connection_url,
+    document,
+    engine,
+    validate_application_privileges,
+    validate_catalog,
+)
+from integration.persistence_cases import persistence_runtime as persistence_runtime
+
+BASE = "http://identity:8001"
+
+
+@pytest.fixture
+def http():
+    with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as client:
+        yield client
+
+
+def test_catalog_permissions_and_real_constraints(persistence_runtime):
+    app_engine = engine(document(APPLICATION / "credentials.json"))
+    try:
+        with app_engine.connect() as conn:
+            validate_application_privileges(conn)
+            expected_db = connection_url(
+                document(APPLICATION / "credentials.json")
+            ).database
+            assert (
+                conn.execute(sa.text("SELECT current_database()")).scalar_one()
+                == expected_db
+            )
+    finally:
+        app_engine.dispose()
+    with persistence_runtime.session_factory() as session:
+        validate_catalog(session.connection())
+        columns = sa.inspect(session.connection()).get_columns(
+            "users", schema="identity"
+        )
+        fields = {column["name"]: column for column in columns}
+        assert isinstance(fields["id"]["type"], sa.UUID)
+        assert isinstance(fields["created_at"]["type"], sa.DateTime)
+        assert fields["created_at"]["type"].timezone
+        assert fields["display_name"]["type"].length == 120
+        assert fields["email"]["type"].collation == "C"
+        # Savepoints exercise constraints without leaving poisoned transactions.
+        row = dict(
+            id=uuid4(),
+            email=f"constraint-{uuid4().hex}@example.com",
+            display_name="Valid",
+            password_hash="synthetic-constraint-hash",
+            created_at=sa.func.now(),
+        )
+        session.execute(sa.insert(UserModel).values(**row))
+        cases = [
+            (sa.insert(UserModel).values(**row), "23505"),
+            (sa.insert(UserModel).values(**{**row, "id": uuid4()}), "23505"),
+            (
+                sa.insert(UserRoleModel).values(user_id=uuid4(), role="CUSTOMER"),
+                "23503",
+            ),
+            (sa.insert(UserRoleModel).values(user_id=row["id"], role="ROOT"), "23514"),
+            (
+                sa.insert(UserModel).values(**{**row, "id": uuid4(), "email": None}),
+                "23502",
+            ),
+            (
+                sa.insert(UserModel).values(
+                    **{
+                        **row,
+                        "id": uuid4(),
+                        "email": f"length-{uuid4().hex}@example.com",
+                        "display_name": "",
+                    }
+                ),
+                "23514",
+            ),
+        ]
+        for statement, state in cases:
+            with pytest.raises(IntegrityError) as error, session.begin_nested():
+                session.execute(statement)
+            assert error.value.orig.sqlstate == state
+        session.rollback()
+
+
+def test_http_end_to_end(http, persistence_runtime):
+    correlation = f"b6-{uuid4().hex}"
+    headers = {"X-Correlation-ID": correlation}
+    health = http.get("/health", headers=headers)
+    assert health.status_code == 200 and health.json() == {"status": "ok"}
+    assert health.headers["X-Correlation-ID"] == correlation
+    email = f"e2e-{uuid4().hex}@example.com"
+    password = f"synthetic-{uuid4().hex}"
+    body = {
+        "email": " " + email.upper() + " ",
+        "password": password,
+        "displayName": "B6 HTTP",
+    }
+    registered = http.post("/v1/auth/register", json=body, headers=headers)
+    assert registered.status_code == 201
+    profile = registered.json()
+    assert profile["email"] == email and profile["roles"] == ["CUSTOMER"]
+    assert set(profile) == {"id", "email", "displayName", "roles", "createdAt"}
+    assert password not in registered.text
+    user_id = UUID(profile["id"])
+    with persistence_runtime.session_factory() as session:
+        stored = session.get(UserModel, user_id)
+        digest = stored.password_hash
+        assert stored.email == email
+        assert [r.role for r in stored.roles] == ["CUSTOMER"]
+        assert digest != password and PBKDF2PasswordHasher().verify(password, digest)
+    duplicate = http.post("/v1/auth/register", json=body, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["correlationId"] == correlation
+    for login_email in (email, f"absent-{uuid4().hex}@example.com"):
+        response = http.post(
+            "/v1/auth/login",
+            json={"email": login_email, "password": "synthetic-wrong"},
+            headers=headers,
+        )
+        assert response.status_code == 401
+        if login_email == email:
+            failure = response.json()
+        else:
+            assert response.json() == failure
+        assert password not in response.text and digest not in response.text
+    logged = http.post(
+        "/v1/auth/login",
+        json={"email": email.upper(), "password": password},
+        headers=headers,
+    )
+    assert logged.status_code == 200
+    assert set(logged.json()) == {"accessToken", "tokenType", "expiresIn"}
+    assert logged.json()["tokenType"] == "Bearer"
+    token = logged.json()["accessToken"]
+    jwks = http.get("/.well-known/jwks.json")
+    assert jwks.status_code == 200
+    public = jwks.json()["keys"]
+    assert public
+    for entry in public:
+        assert set(entry) == {"kty", "kid", "use", "alg", "n", "e"}
+        assert (entry["kty"], entry["use"], entry["alg"]) == ("RSA", "sig", "RS256")
+    header = jwt.get_unverified_header(token)
+    assert header["alg"] == "RS256"
+    entry = next(entry for entry in public if entry["kid"] == header["kid"])
+    key = jwt.PyJWK.from_dict(entry).key
+    assert key.key_size >= 2048 and key.public_numbers().e == 65537
+    claims = jwt.decode(
+        token,
+        key,
+        algorithms=["RS256"],
+        issuer="ticketera-identity",
+        audience="ticketera-api",
+        options={"require": ["iat", "exp", "sub", "roles"]},
+    )
+    assert set(claims) == {"iss", "aud", "sub", "roles", "iat", "exp"}
+    assert claims["sub"] == str(user_id) and claims["roles"] == ["CUSTOMER"]
+    assert claims["exp"] - claims["iat"] == logged.json()["expiresIn"] == 900
+    bearer = {**headers, "Authorization": f"Bearer {token}"}
+    me = http.get("/v1/users/me", headers=bearer)
+    assert me.status_code == 200 and me.json() == profile
+    with persistence_runtime.session_factory() as session:
+        session.execute(
+            sa.update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(display_name="Updated through PostgreSQL")
+        )
+        session.commit()
+    assert (
+        http.get("/v1/users/me", headers=bearer).json()["displayName"]
+        == "Updated through PostgreSQL"
+    )
+    for auth in ({}, {"Authorization": "Bearer invalid"}):
+        denied = http.get("/v1/users/me", headers={**headers, **auth})
+        assert denied.status_code == 401
+        assert denied.json()["correlationId"] == correlation
+        assert all(secret not in denied.text for secret in (password, digest, token))
+    invalid = http.post(
+        "/v1/auth/register", json={**body, "roles": ["ADMIN"]}, headers=headers
+    )
+    assert invalid.status_code == 422
+    assert password not in invalid.text and digest not in invalid.text
+
+
+def test_http_concurrent_normalized_email(http, persistence_runtime):
+    email = f"race-http-{uuid4().hex}@example.com"
+    barrier = Barrier(2)
+
+    def create(index):
+        barrier.wait(timeout=10)
+        # Separate clients ensure separate actual HTTP requests/connections.
+        with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as client:
+            return client.post(
+                "/v1/auth/register",
+                json={
+                    "email": email.upper() if index else email,
+                    "password": "synthetic-race-password",
+                    "displayName": "Race",
+                },
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(create, range(2))) == [201, 409]
+    with persistence_runtime.session_factory() as session:
+        users = (
+            session.execute(sa.select(UserModel).where(UserModel.email == email))
+            .scalars()
+            .all()
+        )
+        assert len(users) == 1
+        roles = (
+            session.execute(
+                sa.select(UserRoleModel).where(UserRoleModel.user_id == users[0].id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(roles) == 1 and roles[0].role == "CUSTOMER"

@@ -138,3 +138,130 @@ Criterio de terminado **para Event**: los endpoints cumplen OpenAPI; se conserva
 6. Aprobación de los contratos de Identity/Sales antes de considerar la integración definitiva.
 
 Registrar cualquier cambio incompatible primero en los contratos y specs, y luego adaptar implementación y tests. No editar unilateralmente los servicios ajenos.
+
+---
+
+## Identity Service — ampliación aditiva para revisión del equipo
+
+Las secciones anteriores conservan íntegramente el diseño de Event y su contexto histórico. Esta ampliación desarrolla Identity; no altera las responsabilidades ni decisiones de Event/Sales. Fuentes: `docs/api/identity-openapi.yaml`, `docs/contracts-etapa-1.md`, ADR-011/012/015/019 del consolidado y `specs/authentication/spec.md`.
+
+### ID.1 Alcance, estado y antecedente
+
+- **Confirmado para la propuesta Identity:** trim y minúsculas antes de validar, persistir o consultar email; almacenar y devolver email normalizado; roles ADMIN/EVENT_OWNER/CUSTOMER sin jerarquía; registro público solo CUSTOMER; múltiples roles sin duplicados; usuario creado con al menos un rol; PostgreSQL, esquema identity, tablas users y user_roles; creación transaccional.
+- **Contrato propuesto:** cuatro operaciones y sus esquemas/estados, todavía sujetos a ratificación grupal. Los requisitos SHALL de la spec describen esa propuesta, no una aprobación atribuida al equipo.
+- **Recomendación técnica:** tipos físicos, restricciones y organización interna descritos abajo, sujetos a revisión antes de BUILD B.
+- **Pendientes de seguridad:** ID.7; no se convierten en defaults aprobados.
+
+La Etapa A fue aprobada por el responsable de Identity y registrada en `8ca46e9`: create_app, configuración IDENTITY_SERVICE_, liveness, errores uniformes, correlación y logs JSON con diagnóstico ERROR sanitizado. Se reportaron 12 pruebas satisfactorias, Ruff check/format satisfactorios y una comprobación HTTP real de `/health` con Uvicorn, luego detenido. Persiste un warning Starlette/HTTPX. Son antecedentes históricos; esta spec se redacta después y no atribuye SDD retroactivo a A. La bitácora local conserva las evidencias de desarrollo.
+
+No se agregan endpoints administrativos, refresh, logout, recuperación de contraseña ni emisión interna. `/health` permanece técnico fuera del YAML de negocio. No se incorpora RabbitMQ a Identity para estas operaciones.
+
+### ID.2 Superficie contractual y validaciones
+
+| Operación existente | Entrada y condición | Respuestas declaradas |
+| --- | --- | --- |
+| POST /v1/auth/register | RegisterRequest; pública, solo CUSTOMER | 201 User; 409 ErrorResponse; 422 ErrorResponse |
+| POST /v1/auth/login | LoginRequest; pública | 200 TokenResponse; 401 ErrorResponse; 422 ErrorResponse |
+| GET /v1/users/me | bearerAuth; usuario autenticado | 200 User; 401 ErrorResponse |
+| GET /.well-known/jwks.json | Pública, solo material público | 200 Jwks |
+
+RegisterRequest requiere email, password y displayName, sin propiedades adicionales; password 8–128 y displayName 1–120 caracteres. LoginRequest requiere email/password y prohíbe propiedades adicionales, pero no declara límites de contraseña. No trasladarlos del registro ni añadir complejidad de contraseña o trim/rechazo de displayName no acordados. User requiere id UUID, email, displayName, roles (mínimo uno) y createdAt date-time. TokenResponse requiere accessToken, tokenType constante Bearer y expiresIn entero >= 1. ErrorResponse solo admite code, message, correlationId y details opcional de tipo objeto; omitir details si no existe.
+
+Los códigos/message concretos de errores de negocio aún deben acordarse; no confundirlos con los HTTP ya declarados. El 409 de registro permite inferir existencia de un email según el contrato: no prometer ausencia total de enumeración. El 500 técnico de A no amplía el YAML ni resuelve los estados operativos por DB o firma indisponibles.
+
+### ID.3 Normalización y modelo persistente
+
+Normalización confirmada: eliminar espacios externos mediante trim y convertir a minúsculas antes de validar formato, persistir y consultar. Un resultado inválido sigue siendo inválido (422 en registro/login). Aplicar la misma semántica en todas las búsquedas por email, sin equivalencias de proveedor (puntos, sufijos + ni reglas particulares). No alterar la contraseña. El email expuesto es el persistido normalizado.
+
+#### Tabla identity.users
+
+| Campo | Tipo físico propuesto | Restricción / motivo |
+| --- | --- | --- |
+| id | UUID | PK, NOT NULL; identidad estable generada por Identity |
+| email | TEXT | NOT NULL, UNIQUE sobre valor normalizado; sin límite arbitrario ausente del contrato |
+| display_name | VARCHAR(120) | NOT NULL; longitud 1–120 conforme al registro |
+| password_hash | TEXT | NOT NULL; dato opaco, nunca contraseña en texto plano |
+| created_at | TIMESTAMPTZ | NOT NULL; fecha de creación UTC |
+
+#### Tabla identity.user_roles
+
+| Campo | Tipo físico propuesto | Restricción / motivo |
+| --- | --- | --- |
+| user_id | UUID | NOT NULL, FK interna a identity.users.id |
+| role | TEXT | NOT NULL, CHECK de ADMIN/EVENT_OWNER/CUSTOMER |
+
+PK compuesta (user_id, role) para impedir duplicados; la FK impide roles huérfanos. No se infieren roles ni se agrega SERVICE a este dominio. No introducir cascadas, borrado lógico o estados de cuenta sin un requisito aprobado.
+
+La FK/PK no impone por sí sola que cada usuario tenga al menos un rol. El diseño propuesto verifica el conjunto no vacío en la operación de creación y confirma usuario/roles en una única transacción. B deberá probar el rechazo de creación vacía y rollback real; no se propone un trigger ni se afirma una garantía contra escrituras SQL externas que omitan la operación del servicio. Si el equipo exige esa garantía a nivel DB, requiere una decisión adicional antes de implementar esa variante.
+
+### ID.4 Transacciones, repositorios y restricciones
+
+Dominio y aplicación expresan invariantes; API valida DTO y traduce errores; persistencia SQLAlchemy/Alembic queda en infraestructura. Mantener puertos mínimos para crear usuario con roles y buscar por id/email, sin clases o capas adicionales sin responsabilidad concreta.
+
+- Crear usuario y todas las asignaciones en una sesión/transacción con un único commit; cualquier fallo provoca rollback completo.
+- UNIQUE del email normalizado es la defensa definitiva ante concurrencia; una búsqueda previa no la sustituye.
+- Identificar específicamente la violación de unicidad del email para traducirla al 409 de registro; no ocultar cualquier error de integridad bajo ese código.
+- Duplicados de roles y roles ajenos al conjunto no se persisten; el registro público nunca recibe roles como entrada admitida.
+- Registrar al menos un rol antes de confirmar la creación. No publicar un usuario parcial.
+- B trata password_hash como dato opaco y usa únicamente fixtures sintéticos; no habilita registro funcional ni credenciales reales sin el hash aprobado para C.
+
+### ID.5 Aislamiento y migraciones
+
+Metadatos SQLAlchemy con schema identity; Alembic y su versionado propios en identity. Crear solo users/user_roles y objetos técnicos asociados a ese esquema; filtrar alcance de autogeneración. Sin FKs, joins, lecturas ni escrituras sobre events/sales. Permisos mínimos propios son objetivo de integración; no aprovisionar roles ni permisos en la DB compartida sin autorización.
+
+Tests en PostgreSQL 17 descartable expresamente identificado: sin fallback implícito a la base local/compartida. Las pruebas de aislamiento compararán objetos antes/después y revisarán SQL/migraciones; no necesitan consultar datos ajenos. No ejecutar migraciones al importar la app ni desde liveness. Preparar el entorno antes de sugerir comandos Docker y no modificar Compose raíz.
+
+### ID.6 Compatibilidad con Event: observado, no ratificado por implementación
+
+| Aspecto | Consumidor Event actual | Estado para Identity |
+| --- | --- | --- |
+| Algoritmo | RS256 por defecto | RS256 está en el contrato propuesto |
+| Issuer | ticketera-identity configurable | Valor definitivo pendiente |
+| Audiencia usuario / interna | ticketera-api / ticketera-internal configurables | Ratificación pendiente |
+| Claims requeridos | exp, iss, aud, sub | Contrato exacto y validación pendientes |
+| Usuario | sub UUID; roles no vacíos del dominio | Compatibilidad a validar antes de D |
+| Forma roles | Combina roles lista y role string | Emitir solo roles lista es recomendación, no acuerdo |
+| Servicio | sub no vacío, SERVICE presente; no allowlist de nombres | Emisión e identidad internas pendientes |
+| JWKS | URL configurable, selección por kid; caché 300 s, timeout 3 s por defecto | kid exigido por Jwks; valor/selección/ciclo pendientes |
+| Errores del consumidor | 401 token inválido/kid desconocido; 503 JWKS/configuración indisponible | Mapeo grupal pendiente; no añadir esos 503 al contrato Identity |
+
+Fuentes de observación: `services/event-service/app/infrastructure/auth/jwt.py`, `app/api/deps.py`, `app/core/config.py` y proveedor de token saliente configurado en `app/infrastructure/sales/service_token_provider.py`. No modificarlos. La caché puede permitir verificaciones durante una caída de JWKS; no esperar 503 en todos los casos de caída.
+
+Jwks requiere kty/kid/alg/use y permite n/e sin hacerlos obligatorios. La propuesta incluye n/e para una clave RSA utilizable y prohíbe material privado: es una precisión de interoperabilidad a revisar, no una modificación del YAML. La presencia contractual de kid no aprueba su política de asignación ni rotación.
+
+E probará login/JWKS reales de Identity con el verificador original de Event en proceso aislado (evitar colisión de paquetes app). Las pruebas de rol insuficiente y token de usuario en ruta interna validan el contrato del consumidor sin redefinir sus specs. Event recibe el token saliente por configuración; no implementa adquisición/renovación automática desde Identity.
+
+### ID.7 Acuerdos pendientes y barreras de avance
+
+| Decisión pendiente | Consecuencia / barrera |
+| --- | --- |
+| Algoritmo, biblioteca y parámetros de hash | Aprobar antes de C; Argon2id es recomendación, no requisito aprobado |
+| Claims JWT definitivos, forma roles, iss/aud/sub | Aprobar antes de emisión y validación en D y compatibilidad E |
+| TTL, tolerancia temporal y expiración/revocación | No fijar un número por defecto normativo; resolver antes de D |
+| Valor/selección de kid y material de claves | kid existe en el esquema; provisión, custodia privada, permisos, rotación y solapamiento pendientes antes de D |
+| Alta ADMIN/EVENT_OWNER | Definir mecanismo; sin endpoint nuevo ni usuario por defecto. Fixtures B no equivalen a provisión privilegiada |
+| Autenticación interna | Claims/actores, emisión, distribución y renovación; sin endpoint de emisión implícito en login. Fuera de B/C |
+| Fallos operativos de DB/firma/JWKS | Acordar conducta y cobertura contractual sin inventar estados HTTP |
+| Token válido con usuario inexistente | Resultado exacto de /me pendiente; no introducir 404 |
+| Igualdad de mensaje/código para login inexistente/incorrecto | Mismo 401 ya contractual; respuesta pública idéntica es recomendación pendiente |
+
+Estos pendientes no bloquean la redacción ni el diseño persistente de B, pero la aprobación documental no autoriza BUILD de B. La nueva sección requiere revisión del equipo antes de tratarse como acuerdo compartido.
+
+### ID.8 Matriz de trazabilidad y aceptación prevista
+
+Cada escenario S01–S36 se define en authentication/spec.md. Las tareas ID-* están en el bloque Identity de tasks.md. Las pruebas siguientes son previstas; solo A tiene evidencia histórica.
+
+| Requisito y fuente | Escenarios | Tareas | Pruebas previstas |
+| --- | --- | --- | --- |
+| ID-AUTH-01; decisión email | S01–S03 | ID-B1.1, ID-B4.1, ID-C.2, ID-D.2 | Normalización antes de formato; consulta equivalente; email inválido 422 |
+| ID-AUTH-02; RegisterRequest/registro | S04–S07 | ID-C.2, ID-C.3 | API 201/409/422, campos requeridos, límites 8/128 y 1/120, extra roles/id |
+| ID-AUTH-03; decisión roles y User | S08–S11 | ID-B1.2, ID-B2.2, ID-B4.2 | Roles múltiples, ausencia de jerarquía, duplicado/desconocido, creación vacía rechazada |
+| ID-AUTH-04; decisión persistencia | S12–S15 | ID-B2.1, ID-B3.1, ID-B4.2, ID-B5.1, ID-C.3 | Commit conjunto, rollback de rol, UNIQUE concurrente; 201/409 en C; migración aislada |
+| ID-AUTH-05; seguridad y exclusión de secretos | S16–S18 | ID-C.1, ID-C.3, ID-D.5 | Hash verificable sin texto plano; User/errores/logs sin credenciales |
+| ID-AUTH-06; LoginRequest/TokenResponse | S19–S22 | ID-D.1, ID-D.2 | Login 200/401/422, normalización, no trasladar límites de registro |
+| ID-AUTH-07; getMe/bearerAuth | S23–S25 | ID-D.1, ID-D.3 | Perfil propio 200; sin token, expirado, firma/claims inválidos 401 |
+| ID-AUTH-08; RS256 e interoperabilidad | S26–S28 | ID-D.1, ID-D.2, ID-E.1 | Firma RS256, vencimiento coherente y firma alterada rechazada |
+| ID-AUTH-09; Jwks/material público | S29–S31 | ID-D.1, ID-D.4, ID-E.1 | JWKS público utilizable, metadatos y ausencia de parámetros privados; clave diferente rechazada |
+| ID-AUTH-10; ErrorResponse y antecedente A | S32–S36 | ID-B5.2, ID-C.3, ID-D.5 | Contrato de errores; regresión A de correlación, 500 genérico y ERROR con WARNING sin secretos |
+
+Validación documental: OpenSpec y revisión contra YAML; no equivale a implementación ni aprobación grupal. B requiere tests unitarios, PostgreSQL descartable, regresión A y Ruff antes de revisión. No aprobar funcionalidad JWT con mocks únicamente; E distinguirá consumidor equivalente de verificador original y de integración real HTTP.
