@@ -218,9 +218,9 @@ paths:
       tags:
       - Internal
       summary: Indicar si inventario está preparado para publicar
-      description: Solo Event con token de servicio aud=ticketera-internal. No devuelve disponibilidad vendible,
-        solo readiness. Si el evento no tiene inventario configurado, responde 200 con ready=false y reasons;
-        el 404 no se usa para ese caso.
+      description: Solo Event con token de servicio aud=ticketera-internal y `sub=event-service` (ADR-022,
+        propuesta). No devuelve disponibilidad vendible, solo readiness. Si el evento no tiene inventario
+        configurado, responde 200 con ready=false y reasons; el 404 no se usa para ese caso.
       operationId: getInventoryReadiness
       security: *id004
       parameters:

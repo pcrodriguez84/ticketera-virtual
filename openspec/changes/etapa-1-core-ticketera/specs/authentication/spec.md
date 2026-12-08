@@ -1,6 +1,6 @@
 ## Purpose
 
-Definir la identidad de usuarios, el registro, la autenticación y la publicación de claves públicas de Identity Service, con persistencia propia y compatibilidad verificable con sus consumidores.
+Definir la identidad de usuarios, el registro, la autenticación, la publicación de claves públicas de Identity Service y la emisión de tokens internos de servicio (ADR-022, propuesta pendiente de ratificación grupal), con persistencia propia y compatibilidad verificable con sus consumidores.
 
 ## ADDED Requirements
 
@@ -177,3 +177,99 @@ Identity SHALL conservar ErrorResponse con code, message y correlationId, y deta
 #### Scenario: S36 Diagnóstico sin contenido sensible
 - **WHEN** una excepción contiene un valor sensible en su mensaje, variables locales o solicitud
 - **THEN** ese valor no aparece en el diagnóstico estructurado ni en el error enviado al cliente
+
+### Requirement: ID-AUTH-11 Emitir tokens internos de servicio con credenciales propias
+Identity SHALL implementar `POST /internal/v1/auth/service-token` con `ServiceTokenRequest` (`clientId`, `clientSecret`) y responder 200 con `ServiceTokenResponse` y un JWT RS256 de servicio. El token SHALL incluir `iss=ticketera-identity`, `aud=ticketera-internal`, `sub=clientId`, `roles` con `SERVICE`, `iat`, `exp` y `kid`, con `expiresIn` coherente. No SHALL aceptar bearer de usuario, emitir `SERVICE` en login/registro ni persistirlo en `identity.user_roles`.
+
+#### Scenario: S37 Emisión válida de token interno
+- **WHEN** un microservicio habilitado envía su `clientId` y `clientSecret` válidos
+- **THEN** se responde 200 con accessToken RS256 que contiene `iss=ticketera-identity`, `aud=ticketera-internal`, `sub=clientId`, `roles` con `SERVICE`, `iat`, `exp` y `kid`, y expiresIn coherente
+
+#### Scenario: S38 Credenciales de servicio inválidas
+- **WHEN** el `clientSecret` es incorrecto o el `clientId` no existe
+- **THEN** se responde 401 con ErrorResponse sin emitir un token
+
+#### Scenario: S39 Cliente no habilitado para emitir
+- **WHEN** un cliente identificado no está habilitado para obtener token interno
+- **THEN** se responde 403 con ErrorResponse sin emitir un token
+
+#### Scenario: S40 Entrada de emisión inválida
+- **WHEN** faltan `clientId` o `clientSecret`, están vacíos o se envían propiedades adicionales
+- **THEN** se responde 422 sin emitir un token
+
+#### Scenario: S41 Identity no puede emitir
+- **WHEN** falta configuración de emisión o la clave/caché de firma no está disponible
+- **THEN** se responde 503 fail-closed sin emitir un token ni filtrar secretos
+
+#### Scenario: S42 TTL coherente y acotado
+- **WHEN** se emite un token interno
+- **THEN** expiresIn coincide con la diferencia entre `exp` e `iat` y no supera el TTL propuesto de 120 s
+
+### Requirement: ID-AUTH-12 Proteger y separar las credenciales de servicio
+Identity SHALL comparar las credenciales de servicio sin exponerlas y sin registrar `clientSecret` en logs, errores, trazas ni artefactos versionados. Las credenciales SHALL ser independientes por microservicio y SHALL provenir de configuración de entorno tratada como secreto. Un cliente no SHALL poder obtener un token para el `clientId` de otro servicio.
+
+#### Scenario: S43 Secreto no expuesto
+- **WHEN** una emisión falla o produce una excepción con la credencial en la solicitud
+- **THEN** ni la respuesta ni los logs estructurados contienen el `clientSecret`
+
+#### Scenario: S44 Secreto fuera de artefactos
+- **WHEN** se inspeccionan los archivos versionados y la configuración de ejemplo
+- **THEN** no contienen secretos reales de servicio, solo valores de referencia no utilizables
+
+#### Scenario: S45 Configuración ausente o marcador de posición
+- **WHEN** falta la credencial de servicio o contiene un valor de ejemplo/placeholder
+- **THEN** la emisión falla cerrada con 503 o 401 según corresponda y nunca entrega un token válido
+
+### Requirement: ID-AUTH-13 Validar tokens internos y autorizar por emisor
+Event y Sales SHALL validar los tokens internos con RS256/JWKS, `iss`, `aud=ticketera-internal`, `exp`, `kid`, `sub` no vacío y rol `SERVICE`. SHALL rechazar tokens de usuario en rutas internas y tokens internos en rutas de usuario. Cada endpoint interno SHALL autorizar el `sub` emisor permitido (Event: `sales-service`; Sales: `event-service`), sin confiar solo en la audiencia compartida.
+
+#### Scenario: S46 Token interno válido del emisor permitido
+- **WHEN** el emisor autorizado presenta un token interno vigente en el endpoint que le corresponde
+- **THEN** la operación se autoriza y continúa con el comportamiento contractual
+
+#### Scenario: S47 Token de usuario en ruta interna
+- **WHEN** se presenta un JWT de usuario, aunque sea válido, en un endpoint `/internal/v1/...`
+- **THEN** se responde 401 o 403 sin ejecutar la operación interna
+
+#### Scenario: S48 Emisor interno no autorizado para el endpoint
+- **WHEN** un token interno válido de un servicio no habilitado se presenta en un endpoint interno de otro servicio
+- **THEN** se responde 403 sin ejecutar la operación
+
+#### Scenario: S49 Token interno en ruta de usuario
+- **WHEN** se presenta un token interno `aud=ticketera-internal` en un endpoint público o de usuario
+- **THEN** se responde 401 sin autenticar a un usuario
+
+#### Scenario: S50 Token interno expirado o inválido
+- **WHEN** el token interno está expirado, tiene firma inválida, `kid` desconocido o audiencia incorrecta
+- **THEN** se responde 401 sin ejecutar la operación
+
+#### Scenario: S51 JWKS o configuración no disponible
+- **WHEN** el consumidor no dispone de JWKS ni de configuración para validar y no tiene una clave en caché utilizable
+- **THEN** se responde 503 fail-closed sin ejecutar la operación ni mutar datos
+
+### Requirement: ID-AUTH-14 Adquirir, cachear y renovar tokens internos en los clientes
+Event y Sales SHALL obtener su token con credenciales propias y reutilizarlo desde caché hasta un margen antes de `exp` (30 s propuesto). La renovación SHALL usar single-flight, timeout de emisión (3 s propuesto) y máximo un reintento ante 401 por token vencido. El token y las credenciales no SHALL persistirse ni registrarse. Ante Identity no disponible, SHALL fallar cerrada con 503 sin mutación. Fuera del entorno local aislado SHALL usarse HTTPS/TLS.
+
+#### Scenario: S52 Reutilización de token en caché
+- **WHEN** un servicio necesita una llamada interna y su token cacheado sigue vigente fuera del margen de renovación
+- **THEN** reutiliza el token sin invocar la emisión en Identity
+
+#### Scenario: S53 Renovación antes del vencimiento
+- **WHEN** el token cacheado entra en el margen previo a `exp`
+- **THEN** el servicio solicita un token nuevo antes de usarlo
+
+#### Scenario: S54 Renovación concurrente controlada
+- **WHEN** varias solicitudes necesitan renovar el token al mismo tiempo
+- **THEN** se realiza una única emisión efectiva y las solicitudes reutilizan el resultado
+
+#### Scenario: S55 Identity no disponible o timeout
+- **WHEN** Identity no responde o supera el timeout de emisión
+- **THEN** la operación dependiente responde 503 fail-closed sin mutar datos
+
+#### Scenario: S56 Reintento único ante token vencido
+- **WHEN** el consumidor recibe 401 por un token cacheado vencido
+- **THEN** renueva una sola vez y reintenta; si la renovación falla, responde 503 sin mutación
+
+#### Scenario: S57 Transporte seguro fuera del entorno local
+- **WHEN** la emisión o el consumo interno ocurre fuera del entorno local aislado
+- **THEN** la comunicación utiliza HTTPS/TLS y no transporta credenciales en texto plano

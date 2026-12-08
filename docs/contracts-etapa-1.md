@@ -1,7 +1,7 @@
 # Ticketera Virtual — Propuesta de contratos de Etapa I
 
-> **Estado:** BORRADOR para revisión de los tres integrantes. **No aprobado ni implementado**. Las actualizaciones de Sales de esta revisión son **propuestas para revisión grupal** y no decisiones ratificadas por todo el equipo.
-> **Fecha:** 21/11/2026. **Base:** `DECISIONES-consolidado.md` (ADR-001 a ADR-015) y `openspec/changes/etapa-1-core-ticketera/proposal.md`.
+> **Estado:** BORRADOR para revisión de los tres integrantes. **No aprobado ni implementado**. Las actualizaciones de Sales y de autenticación interna (ADR-022) son **propuestas para revisión grupal** y no decisiones ratificadas por todo el equipo.
+> **Fecha:** 08/12/2026. **Base:** `DECISIONES-consolidado.md` (ADR-001 a ADR-022) y `openspec/changes/etapa-1-core-ticketera/proposal.md`.
 > **Objetivo:** permitir desarrollo paralelo con contratos verificables, sin acceso cruzado a bases de datos.
 
 ## 1. Alcance y archivos
@@ -23,11 +23,22 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 - **Correlación y logs:** aceptar `X-Correlation-ID` o generarlo; propagarlo a REST y logs JSON, medir duración de cada request. La propagación a mensajes RabbitMQ queda detallada en design. El `correlationId` no forma parte de la huella idempotente: se registra por intento y, en un replay, la respuesta de error rehidrata el valor actual.
 - **Errores de dependencia Event:** en las operaciones de Sales que validan Event por HTTP, un `404` de Event se propaga como `404 EVENT_NOT_FOUND`; timeout, error de conexión, respuesta inválida, `5xx` o fallo de autenticación interna se responden como `503 EVENT_SERVICE_UNAVAILABLE` sin mutar datos.
 - **JWT:** Identity emite RS256; Event/Sales validan localmente `iss`, `aud`, `exp`, `sub`, `kid` y roles. Valores **propuestos**: `iss=ticketera-identity`, `aud=ticketera-api` para usuarios, `aud=ticketera-internal` para tokens de servicio. Distribuir claves públicas por JWKS; clave privada solo en Identity.
+- **Autenticación interna (ADR-022, propuesta):** los microservicios obtienen un JWT interno de corta duración con credenciales propias mediante `POST /internal/v1/auth/service-token`. El token lleva `aud=ticketera-internal`, `sub=<clientId>`, `roles=["SERVICE"]`, `iat`/`exp` y `kid`; **no** se agrega `SERVICE` al dominio de roles de usuario ni se emite en login. Cada endpoint interno autoriza además el `clientId` emisor permitido; la audiencia compartida no otorga acceso por sí sola. Ver §2.1.
 - **Roles:** `ADMIN`, `EVENT_OWNER`, `CUSTOMER`. Registro público asigna exclusivamente CUSTOMER. Alta de roles privilegiados requiere mecanismo administrativo aún por definir.
 - **Autorización por propiedad:** un `EVENT_OWNER` solo puede editar/publicar sus eventos; un `CUSTOMER` solo puede consultar sus compras; un `ADMIN` puede consultar compras de otros clientes conforme al contrato OpenAPI. Para reservar o comprar, `CUSTOMER` y `ADMIN` operan únicamente con su propio `customerId`. Nunca aceptar `ownerId` o `customerId` arbitrario desde el cliente: derivarlos del JWT.
-- **Comunicación interna:** autenticación de servicio independiente del JWT del usuario; timeout y manejo explícito de errores. Propuesta inicial: JWT de servicio con audiencia interna. Tiempo exacto de timeout y emisión de credenciales quedan pendientes de diseño.
+- **Comunicación interna:** autenticación de servicio independiente del JWT del usuario; timeout y manejo explícito de errores. Propuesta ADR-022: credenciales por servicio y JWT interno de corta duración; detalles, TTL y timeout en §2.1, sujetos a ratificación.
 - **Persistencia:** una base PostgreSQL, tres esquemas y credenciales aisladas. Sin joins, FKs ni escrituras entre esquemas; referencias cruzadas solo por UUID.
 - **Documentación:** los YAML especifican el comportamiento esperado; no implican que los endpoints ya existan.
+
+### 2.1 Autenticación interna de microservicios (ADR-022, propuesta pendiente de ratificación)
+
+- **Emisión:** `POST /internal/v1/auth/service-token` en Identity, con `ServiceTokenRequest` `{clientId, clientSecret}`. No acepta bearer de usuario. Solo red interna; fuera del entorno local aislado exige HTTPS/TLS.
+- **Respuesta:** `ServiceTokenResponse` `{accessToken, tokenType: Bearer, expiresIn}` con JWT RS256: `iss=ticketera-identity`, `aud=ticketera-internal`, `sub=<clientId>`, `roles=["SERVICE"]`, `iat`, `exp`, `kid`.
+- **TTL y renovación:** TTL propuesto de **120 s** (configurable, acotado y pendiente de ratificación). Los clientes cachean el token en memoria, lo renuevan con margen antes de `exp` (propuesto 30 s) y no lo persisten en disco ni lo registran en logs.
+- **Credenciales:** independientes por servicio (`event-service`, `sales-service`), provistas por entorno como secreto (`SecretStr`), nunca versionadas. Un servicio solo obtiene tokens para su propio `clientId`; no hay impersonación.
+- **Autorización por emisor:** además de `aud`/rol `SERVICE`, cada endpoint interno valida que `sub` sea el llamador permitido. Propuesta: Event acepta solo `sales-service` en `GET /internal/v1/events/{id}`; Sales acepta solo `event-service` en `GET /internal/v1/events/{id}/inventory-readiness`. No se habilita un permiso amplio por audiencia compartida.
+- **Fallos:** emisión 401 (credenciales inválidas), 403 (cliente no habilitado), 422 (entrada inválida), 503 (Identity no puede emitir). Consumidores: 401 (token ausente/inválido o de usuario en ruta interna), 403 (emisor no autorizado), 503 (Identity/JWKS/configuración no disponible). Política fail-closed y sin mutación.
+- **Alcance:** sin migración ni persistencia de credenciales en P0/P1; rotación automática, revocación y mTLS quedan fuera de Etapa I.
 
 ## 3. Matriz de endpoints HTTP
 
@@ -37,18 +48,19 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 | Cliente | Identity | `POST /v1/auth/login` | Pública |
 | Cliente | Identity | `GET /v1/users/me` | JWT válido |
 | Event/Sales | Identity | `GET /.well-known/jwks.json` | Claves públicas |
+| Event/Sales | Identity | `POST /internal/v1/auth/service-token` | Credenciales propias de servicio; red interna/TLS |
 | Organizador | Event | `POST /v1/events` | EVENT_OWNER/ADMIN; crea DRAFT |
 | Organizador | Event | `PATCH /v1/events/{id}` | Propietario/ADMIN; solo DRAFT |
 | Organizador | Event | `POST /v1/events/{id}/publish` | Propietario/ADMIN; inventario ready |
 | Público | Event | `GET /v1/events` | Catálogo PUBLISHED; mine=true requiere JWT |
 | Público | Event | `GET /v1/events/{id}` | PUBLISHED público; DRAFT restringido |
-| Sales | Event | `GET /internal/v1/events/{id}` | Token interno; estado actual |
+| Sales | Event | `GET /internal/v1/events/{id}` | Token interno con `sub=sales-service`; estado actual |
 | Organizador | Sales | `PUT /v1/events/{id}/inventory` | Propietario/ADMIN; DRAFT |
 | Público | Sales | `GET /v1/events/{id}/availability` | Informativa; reserva revalida stock |
 | Cliente | Sales | `POST /v1/reservations` | CUSTOMER/ADMIN; Idempotency-Key |
 | Cliente | Sales | `POST /v1/purchases` | CUSTOMER/ADMIN; Idempotency-Key |
 | Cliente | Sales | `GET /v1/purchases/{id}` | Propietario/ADMIN |
-| Event | Sales | `GET /internal/v1/events/{id}/inventory-readiness` | Token interno |
+| Event | Sales | `GET /internal/v1/events/{id}/inventory-readiness` | Token interno con `sub=event-service` |
 
 ## 4. Estados y reglas de negocio
 
@@ -82,6 +94,8 @@ Los OpenAPI YAML son la **fuente de verdad propuesta** para HTTP; este Markdown 
 5. Event guarda estado `PUBLISHED`; registra y publica de forma confiable `event.published.v1` a RabbitMQ. **Transactional Outbox es opción a decidir en design**, no implementación confirmada.
 6. En la primera implementación de Sales, el consumo de `event.published.v1` queda diferido; las reservas validan el estado actual del evento por HTTP interno. El consumo idempotente del mensaje permanece como objetivo posterior y el contrato no cambia.
 7. El cliente consulta catálogo y disponibilidad, reserva con `Idempotency-Key` y confirma compra simulada con otra clave.
+
+**Token interno:** antes de una llamada `/internal/v1/...`, el servicio obtiene su JWT con `POST /internal/v1/auth/service-token`, lo cachea y lo renueva según §2.1. Si no puede obtenerlo o validarlo, la operación dependiente falla cerrada (503) sin mutar datos.
 
 **Regla de seguridad:** un mensaje demorado no habilita ventas por sí solo. Sales debe consultar el estado actual de Event antes de reservar.
 
@@ -148,6 +162,21 @@ Ejemplo conforme al esquema:
 | Sales: ticket emitido | `id` UUID único; uno por unidad o asiento |
 | Sales: consumidor RabbitMQ diferido | La reserva sigue validando por HTTP; no se asume proyección local |
 | Sales: token de cliente usado para llamada interna | 401/403 |
+| Identity: emisión de token interno con credenciales válidas | 200 con JWT `aud=ticketera-internal`, `sub=clientId`, rol `SERVICE` y TTL ≤ 120 s |
+| Identity: credenciales de servicio inválidas o entrada inválida | 401/422; sin token |
+| Identity: cliente no habilitado para emitir | 403; sin token |
+| Identity: configuración/clave no disponible al emitir | 503 fail-closed; sin token |
+| Identity: login/registro no incluye rol SERVICE | Tokens de usuario sin SERVICE; SERVICE no se persiste |
+| Servicio interno: token de usuario en ruta interna | 401/403; sin efecto |
+| Servicio interno: token interno de un emisor no autorizado | 403; sin efecto |
+| Servicio interno: token interno válido del emisor permitido | 200; efecto esperado |
+| Servicio interno: token interno en endpoint de usuario | 401; sin efecto |
+| Consumidor: token interno expirado o con firma/aud inválida | 401; sin efecto |
+| Consumidor: Identity/JWKS no disponible sin caché | 503 fail-closed; sin mutación |
+| Consumidor: caché de token vigente | Reutiliza el token sin llamar a Identity |
+| Consumidor: token en caché vencido | Renueva una vez; si falla, 503 |
+| Consumidor: timeout al emitir token | 503; sin mutación |
+| Red interna fuera del entorno local aislado | HTTPS/TLS exigido |
 | RabbitMQ: mensaje duplicado / versión antigua (objetivo posterior) | Consumo idempotente sin retroceso de estado; en esta implementación el consumidor Sales está diferido |
 
 ## 8. Aspectos que deben aprobar los tres integrantes
@@ -155,7 +184,7 @@ Ejemplo conforme al esquema:
 1. Campos mínimos de evento y sede; `PATCH` solo DRAFT y reglas de fecha.
 2. Identificadores de zonas/asientos (`code` y `seatCodes`) y si se necesita precio por zona en Etapa I. **Esta propuesta no define precio ni cobro real**; si el enunciado requiere importes, ampliar antes de implementar Sales.
 3. Ratificación del TTL de reserva (propuesto 600 s), límite de tickets por cliente y worker de expiración.
-4. Mecanismo de alta de `ADMIN`/`EVENT_OWNER`, JWT TTL/issuer/audience, JWKS y autenticación interna.
+4. Mecanismo de alta de `ADMIN`/`EVENT_OWNER`, JWT TTL/issuer/audience, JWKS y autenticación interna. Ratificar ADR-022: endpoint de emisión, TTL de 120 s, credenciales por servicio, autorización por emisor, caché/renovación y política TLS.
 5. Estrategia outbox, reintentos, exchange/colas RabbitMQ y manejo de fallos.
 6. Reglas de autorización del administrador y de publicación, y política de cancelación futura.
 7. Validación de esquemas OpenAPI/JSON Schema y pruebas de integración; responsables de revisión de PR.

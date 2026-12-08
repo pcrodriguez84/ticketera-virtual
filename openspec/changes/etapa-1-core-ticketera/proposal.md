@@ -5,6 +5,8 @@
 > **Etapa:** I — Core (backend, APIs, autenticación, compra de tickets y mockups).
 
 > **Ampliación Identity (24/11/2026):** Etapa A técnica aprobada por su responsable y registrada en `8ca46e9`. Se incorpora la propuesta funcional `specs/authentication/spec.md` y secciones aditivas propias en design/tasks; su revisión grupal sigue pendiente. El estado histórico de las secciones de Event/Sales no se redefine por esta ampliación.
+>
+> **Ampliación autenticación interna (08/12/2026):** ADR-022 propone credenciales individuales por microservicio y un JWT interno de corta duración emitido por Identity mediante `POST /internal/v1/auth/service-token`. Solo documentación P0; pendiente de ratificación grupal y sin autorización de implementación. Actualiza ID-AUTH-11..14, ID.9 e ID-G.
 
 ## Why
 
@@ -39,13 +41,14 @@ Los siguientes contratos son **borradores de acuerdo**, no interfaces implementa
 | Emisor → Receptor | Canal | Contrato | Propósito |
 | --- | --- | --- | --- |
 | Cliente → identity-service | HTTP REST | `POST /v1/auth/register`, `POST /v1/auth/login`, `GET /v1/users/me` | Alta, autenticación e identidad actual |
+| Event/Sales → identity-service | HTTP REST interno | `POST /internal/v1/auth/service-token` | Obtener JWT interno de corta duración con credenciales propias (ADR-022, propuesto) |
 | Cliente → event-service | HTTP REST | `POST /v1/events`, `PATCH /v1/events/{id}`, `POST /v1/events/{id}/publish`, `GET /v1/events`, `GET /v1/events/{id}` | Gestionar y consultar eventos |
 | Cliente → sales-service | HTTP REST | `PUT /v1/events/{id}/inventory`, `GET /v1/events/{id}/availability`, `POST /v1/reservations`, `POST /v1/purchases`, `GET /v1/purchases/{id}` | Configurar y vender entradas |
 | event-service → sales-service | HTTP REST interno | `GET /internal/v1/events/{id}/inventory-readiness` | Verificar que el inventario está listo antes de publicar |
 | sales-service → event-service | HTTP REST interno | `GET /internal/v1/events/{id}` | Validar estado y datos básicos antes de crear una reserva |
 | event-service → RabbitMQ → sales-service | Evento JSON versionado | `event.published.v1` | Actualizar proyección local de eventos publicados, con consumo idempotente (**diferido en la primera implementación de Sales; la reserva revalida el estado por HTTP**) |
 
-La identidad se comunica con las APIs mediante **JWT firmado RS256**: los servicios validan localmente firma, expiración, audiencia, emisor y rol, sin invocar a `identity-service` por cada request. Las llamadas HTTP internas requieren autenticación de servicio y timeout. Los identificadores de usuario/evento se intercambian como referencias, **no como acceso directo a bases ajenas**. Las rutas públicas anteriores corresponden a cada servicio: no hay un gateway decidido.
+La identidad se comunica con las APIs mediante **JWT firmado RS256**: los servicios validan localmente firma, expiración, audiencia, emisor y rol, sin invocar a `identity-service` por cada request. Las llamadas HTTP internas requieren autenticación de servicio y timeout. Según ADR-022 (propuesta), cada servicio obtiene su JWT interno de corta duración con credenciales propias, lo cachea y el receptor autoriza además el emisor permitido por endpoint; la audiencia compartida no otorga acceso por sí sola. Los identificadores de usuario/evento se intercambian como referencias, **no como acceso directo a bases ajenas**. Las rutas públicas anteriores corresponden a cada servicio: no hay un gateway decidido.
 
 **Contrato de compra:** toda petición `POST /v1/reservations` y `POST /v1/purchases` usa `Idempotency-Key`. Reservar un asiento numerado exige exclusión mutua efectiva en PostgreSQL; reservar cupos no numerados exige decremento atómico controlado por capacidad. Una compra solo se confirma desde una reserva vigente del mismo cliente; el pago se simula localmente. La idempotencia de reservas persiste solo creaciones exitosas: un fallo no registra la clave y el reintento reevalúa. La idempotencia de compras persiste los resultados terminales `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD`, y su replay reproduce el mismo estado HTTP y cuerpo lógico sin repetir operaciones. Reutilizar la clave con otro cuerpo devuelve conflicto. La reserva expirada libera capacidad. El broker **no** sustituye el control transaccional de inventario.
 
@@ -57,7 +60,7 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 
 ### New Capabilities
 
-- `authentication`: identidad, registro, login, perfil propio, roles, credenciales y JWT/JWKS mediante las cuatro operaciones existentes de `docs/api/identity-openapi.yaml`, sin endpoints adicionales.
+- `authentication`: identidad, registro, login, perfil propio, roles, credenciales y JWT/JWKS mediante las operaciones públicas de `docs/api/identity-openapi.yaml`, más la emisión interna de tokens de servicio `POST /internal/v1/auth/service-token` propuesta en ADR-022 (pendiente de ratificación grupal).
 - `event-management`: administración, publicación y catálogo.
 - `ticket-inventory`: zonas, asientos, cupos y disponibilidad.
 - `ticket-purchasing`: reservas, expiración, confirmación simulada, concurrencia e idempotencia.
@@ -93,15 +96,15 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 
 **Pendiente de precisar en `specs`/`design` (sin reinterpretar los ADR):**
 
-1. Contratos HTTP concretos y su validación respecto de OpenAPI; autenticación de llamadas internas.
+1. Contratos HTTP concretos y su validación respecto de OpenAPI; autenticación de llamadas internas según ADR-022 (credenciales por servicio, emisión, TTL, caché y autorización por emisor), pendiente de ratificación.
 2. Esquema JSON/versionado de `event.published.v1`, reintentos y garantía de publicación, incluida evaluación de outbox.
 3. Política de alta de administradores/event owners, ratificación del TTL (propuesto 600 s) y worker de expiración, estados de compra y límites de cantidad.
 4. Modelo de datos, migraciones, permisos PostgreSQL por servicio y errores de simultaneidad.
-5. Detalles de JWT (expiración, audiencias, rotación de claves, revocación), retención de logs y workflow CI.
+5. Detalles de JWT (expiración, audiencias, rotación de claves, revocación), autenticación interna (ADR-022), retención de logs y workflow CI.
 6. Revisión grupal y aplicación de los documentos en Git; ninguna decisión confirma una implementación existente.
 
 ### Acuerdos de Identity para esta propuesta
 
 Confirmados por su responsable, sujetos a revisión de esta documentación compartida por el equipo: normalizar email con trim/minúsculas antes de validar formato, persistir o consultar; no admitir formatos inválidos; almacenar y devolver el email normalizado. Roles ADMIN/EVENT_OWNER/CUSTOMER sin jerarquía implícita; registro público solo CUSTOMER; múltiples roles sin duplicados y al menos uno por usuario creado exitosamente. PostgreSQL, esquema identity, tablas users y user_roles, con creación transaccional de usuario y roles.
 
-El OpenAPI Identity conserva su estado `0.1.0-propuesta`. Claims JWT definitivos, TTL, valor/política de kid, custodia de claves privadas, rotación, alta privilegiada, hash concreto y autenticación interna siguen pendientes; las observaciones del consumidor Event no los ratifican. Las tareas Identity futuras no se consideran implementadas ni autorizadas por la incorporación documental. No se amplía el alcance de Event/Sales ni se modifica su contrato.
+El OpenAPI Identity conserva su estado `0.1.0-propuesta`. Claims JWT definitivos, TTL, valor/política de kid, custodia de claves privadas, rotación, alta privilegiada, hash concreto y autenticación interna siguen pendientes; las observaciones del consumidor Event no los ratifican. ADR-022 agrega la propuesta de emisión interna con credenciales por servicio (ID-AUTH-11..14), todavía no ratificada ni implementada. Las tareas Identity futuras no se consideran implementadas ni autorizadas por la incorporación documental. No se modifica el contrato de Event/Sales fuera de la autorización por emisor propuesta.

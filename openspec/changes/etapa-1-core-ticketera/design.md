@@ -154,7 +154,7 @@ Las secciones anteriores conservan íntegramente el diseño de Event y su contex
 
 La Etapa A fue aprobada por el responsable de Identity y registrada en `8ca46e9`: create_app, configuración IDENTITY_SERVICE_, liveness, errores uniformes, correlación y logs JSON con diagnóstico ERROR sanitizado. Se reportaron 12 pruebas satisfactorias, Ruff check/format satisfactorios y una comprobación HTTP real de `/health` con Uvicorn, luego detenido. Persiste un warning Starlette/HTTPX. Son antecedentes históricos; esta spec se redacta después y no atribuye SDD retroactivo a A. La bitácora local conserva las evidencias de desarrollo.
 
-No se agregan endpoints administrativos, refresh, logout, recuperación de contraseña ni emisión interna. `/health` permanece técnico fuera del YAML de negocio. No se incorpora RabbitMQ a Identity para estas operaciones.
+No se agregan endpoints administrativos, refresh, logout ni recuperación de contraseña. `/health` permanece técnico fuera del YAML de negocio. No se incorpora RabbitMQ a Identity para estas operaciones. **Actualización ADR-022 (08/12/2026):** se propone una operación interna de emisión de tokens de servicio (`POST /internal/v1/auth/service-token`), detallada en ID.9. Es una propuesta posterior, pendiente de ratificación grupal, y no forma parte de las etapas A–E de Identity ni de su contrato de usuario.
 
 ### ID.2 Superficie contractual y validaciones
 
@@ -221,7 +221,7 @@ Tests en PostgreSQL 17 descartable expresamente identificado: sin fallback impl�
 | Claims requeridos | exp, iss, aud, sub | Contrato exacto y validación pendientes |
 | Usuario | sub UUID; roles no vacíos del dominio | Compatibilidad a validar antes de D |
 | Forma roles | Combina roles lista y role string | Emitir solo roles lista es recomendación, no acuerdo |
-| Servicio | sub no vacío, SERVICE presente; no allowlist de nombres | Emisión e identidad internas pendientes |
+| Servicio | sub no vacío, SERVICE presente; no allowlist de nombres | Emisión y allowlist por emisor propuestas en ID.9 (ADR-022) |
 | JWKS | URL configurable, selección por kid; caché 300 s, timeout 3 s por defecto | kid exigido por Jwks; valor/selección/ciclo pendientes |
 | Errores del consumidor | 401 token inválido/kid desconocido; 503 JWKS/configuración indisponible | Mapeo grupal pendiente; no añadir esos 503 al contrato Identity |
 
@@ -240,7 +240,7 @@ E probará login/JWKS reales de Identity con el verificador original de Event en
 | TTL, tolerancia temporal y expiración/revocación | No fijar un número por defecto normativo; resolver antes de D |
 | Valor/selección de kid y material de claves | kid existe en el esquema; provisión, custodia privada, permisos, rotación y solapamiento pendientes antes de D |
 | Alta ADMIN/EVENT_OWNER | Definir mecanismo; sin endpoint nuevo ni usuario por defecto. Fixtures B no equivalen a provisión privilegiada |
-| Autenticación interna | Claims/actores, emisión, distribución y renovación; sin endpoint de emisión implícito en login. Fuera de B/C |
+| Autenticación interna | Claims/actores, emisión, distribución y renovación; sin endpoint de emisión implícito en login. Fuera de B/C. Ver ID.9 (ADR-022): endpoint interno propuesto, no implementado |
 | Fallos operativos de DB/firma/JWKS | Acordar conducta y cobertura contractual sin inventar estados HTTP |
 | Token válido con usuario inexistente | Resultado exacto de /me pendiente; no introducir 404 |
 | Igualdad de mensaje/código para login inexistente/incorrecto | Mismo 401 ya contractual; respuesta pública idéntica es recomendación pendiente |
@@ -249,7 +249,7 @@ Estos pendientes no bloquean la redacción ni el diseño persistente de B, pero 
 
 ### ID.8 Matriz de trazabilidad y aceptación prevista
 
-Cada escenario S01–S36 se define en authentication/spec.md. Las tareas ID-* están en el bloque Identity de tasks.md. Las pruebas siguientes son previstas; solo A tiene evidencia histórica.
+Cada escenario S01–S57 se define en authentication/spec.md. Las tareas ID-* están en el bloque Identity de tasks.md. Las pruebas siguientes son previstas; solo A tiene evidencia histórica.
 
 | Requisito y fuente | Escenarios | Tareas | Pruebas previstas |
 | --- | --- | --- | --- |
@@ -263,5 +263,88 @@ Cada escenario S01–S36 se define en authentication/spec.md. Las tareas ID-* es
 | ID-AUTH-08; RS256 e interoperabilidad | S26–S28 | ID-D.1, ID-D.2, ID-E.1 | Firma RS256, vencimiento coherente y firma alterada rechazada |
 | ID-AUTH-09; Jwks/material público | S29–S31 | ID-D.1, ID-D.4, ID-E.1 | JWKS público utilizable, metadatos y ausencia de parámetros privados; clave diferente rechazada |
 | ID-AUTH-10; ErrorResponse y antecedente A | S32–S36 | ID-B5.2, ID-C.3, ID-D.5 | Contrato de errores; regresión A de correlación, 500 genérico y ERROR con WARNING sin secretos |
+| ID-AUTH-11..14; ADR-022 auth interna | S37–S57 | ID-G.1–ID-G.11 | Emisión de token interno, separación de credenciales, validación/autorización por emisor, caché/renovación y fallos fail-closed |
 
 Validación documental: OpenSpec y revisión contra YAML; no equivale a implementación ni aprobación grupal. B requiere tests unitarios, PostgreSQL descartable, regresión A y Ruff antes de revisión. No aprobar funcionalidad JWT con mocks únicamente; E distinguirá consumidor equivalente de verificador original y de integración real HTTP.
+
+### ID.9 Autenticación interna de microservicios (ADR-022, propuesta P0)
+
+**Estado:** diseño documental propuesto el 08/12/2026; **no implementado** y **pendiente de ratificación grupal**. Desarrolla ADR-022 sin alterar las etapas A–E ni el contrato de usuario de Identity. No autoriza P1.
+
+#### ID.9.1 Problema y objetivo
+
+La integración actual recibe un token interno estático (`service_token`) por configuración y el workaround `issue_service_tokens.py` firma tokens leyendo la clave privada dentro de Identity. Se propone que cada microservicio obtenga su propio JWT interno de corta duración con credenciales independientes, manteniendo la verificación local por JWKS y sin compartir la clave privada ni un token eterno.
+
+#### ID.9.2 Flujo propuesto
+
+1. Al iniciar una llamada a `/internal/v1/...`, el servicio emisor busca un token vigente en su caché en memoria.
+2. Si no existe o está dentro del margen de renovación, llama a `POST /internal/v1/auth/service-token` con su `clientId` y `clientSecret`.
+3. Identity valida el par de credenciales y emite un JWT RS256 de servicio.
+4. El emisor envía el token como `Authorization: Bearer` junto con `X-Correlation-ID`.
+5. El receptor valida firma/JWKS, `iss`, `aud`, `exp`, `kid`, `sub` y rol `SERVICE`, y además autoriza el `sub` para ese endpoint concreto.
+
+#### ID.9.3 Operación de emisión
+
+| Aspecto | Propuesta |
+| --- | --- |
+| Operación | `POST /internal/v1/auth/service-token` (tag `Internal`) |
+| Entrada | `ServiceTokenRequest`: `clientId`, `clientSecret`; sin propiedades adicionales |
+| Respuesta 200 | `ServiceTokenResponse`: `accessToken`, `tokenType=Bearer`, `expiresIn` |
+| Errores | 401 credenciales inválidas; 403 cliente no habilitado; 422 entrada inválida; 503 no se puede emitir |
+| Autenticación | Credenciales en el cuerpo; no acepta bearer de usuario |
+| Transporte | Red interna; HTTPS/TLS fuera del entorno local aislado |
+
+#### ID.9.4 Claims del token interno
+
+| Claim | Valor propuesto | Uso |
+| --- | --- | --- |
+| `iss` | `ticketera-identity` | Emisor confiable |
+| `aud` | `ticketera-internal` | Separa tokens internos de tokens de usuario (`ticketera-api`) |
+| `sub` | `clientId` del servicio | Identidad del emisor; base de la autorización por endpoint |
+| `roles` | `["SERVICE"]` | Marca de actor de servicio; no se agrega al dominio de roles de usuario |
+| `iat` / `exp` | Emisión y vencimiento | TTL propuesto de 120 s |
+| `kid` | Clave de firma | Selección de clave pública en JWKS |
+
+No se persiste `SERVICE` en `identity.user_roles` ni se emite en login/registro. El `sub` de servicio es un string no vacío, distinto del `sub` UUID de usuario.
+
+#### ID.9.5 Autorización por emisor en endpoints internos
+
+La audiencia compartida `ticketera-internal` no otorga acceso por sí sola. Propuesta:
+
+| Endpoint | Servicio receptor | `sub` permitido | Alternativa futura |
+| --- | --- | --- | --- |
+| `GET /internal/v1/events/{id}` | Event | `sales-service` | `scope=events:read-internal` |
+| `GET /internal/v1/events/{id}/inventory-readiness` | Sales | `event-service` | `scope=inventory:read-readiness` |
+
+Un token interno válido de otro emisor, o un token de usuario, se rechaza (401/403) sin ejecutar la operación. Identity solo entrega tokens para el `clientId` autenticado, por lo que un servicio no puede solicitar el token de otro.
+
+#### ID.9.6 Caché, renovación y timeouts
+
+| Aspecto | Propuesta |
+| --- | --- |
+| Almacenamiento | Memoria del proceso; nunca disco, logs ni artefactos |
+| Reutilización | Hasta `exp - margen` (margen propuesto de 30 s) |
+| Concurrencia | Lock/single-flight para una única emisión efectiva |
+| Timeout de emisión | 3 s propuesto, configurable |
+| Reintento | Máximo uno ante 401 por token vencido; luego fail-closed |
+| Identity caído | 503 en la operación dependiente, sin mutación |
+| Token expirado sin renovación | 503/401 según el punto de fallo; nunca operar con token vencido |
+
+#### ID.9.7 Errores y protección de secretos
+
+- Emisión: 401/403/422/503 con `ErrorResponse`; nunca devolver el `clientSecret` ni detalles de la causa interna.
+- Consumo: 401 token ausente/inválido/usuario en ruta interna; 403 emisor no autorizado; 503 JWKS/configuración/Identity no disponible.
+- Credenciales por entorno como secreto (`SecretStr`), comparación sin exponerlas y sin logging. `env.example` solo contiene marcadores no utilizables.
+- Fallo cerrado: ningún error de autenticación interna debe habilitar una operación de negocio ni mutar datos.
+
+#### ID.9.8 Trazabilidad
+
+| Decisión | Contratos | Spec | Tareas |
+| --- | --- | --- | --- |
+| ADR-022 | `docs/contracts-etapa-1.md` §2.1/§3/§7; `docs/api/identity-openapi.yaml` | ID-AUTH-11..14 / S37–S57 | ID-G.1–ID-G.11 |
+
+#### ID.9.9 Fuera de alcance y decisiones abiertas
+
+- Fuera de Etapa I/P0: persistencia de credenciales de servicio, rotación automática, revocación centralizada, mTLS/SPIFFE y scopes por operación.
+- Abierto a ratificación: TTL exacto (propuesto 120 s), margen de renovación (30 s), timeout (3 s), nombres de `clientId`, formato de configuración y si se usa `scope` además de `sub`.
+- La aprobación documental no autoriza implementación; P1+ requiere autorización explícita.

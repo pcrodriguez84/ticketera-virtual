@@ -203,8 +203,8 @@ paths:
       tags:
       - Internal
       summary: Datos mínimos de evento para Sales
-      description: Requiere JWT de servicio con audiencia ticketera-internal; no aceptar tokens de usuario como
-        credenciales internas.
+      description: Requiere JWT de servicio con audiencia ticketera-internal y `sub=sales-service` (ADR-022,
+        propuesta); no aceptar tokens de usuario como credenciales internas.
       operationId: getInternalEvent
       security: *id004
       parameters:

@@ -2,7 +2,7 @@
 
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
-**Última actualización:** 22/11/2026
+**Última actualización:** 08/12/2026
 **Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–5, 6A y 6B) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, integración JWKS real con Identity, integración RabbitMQ real/end-to-end de la topología de consumidores, recuperación de eventos PUBLISHED previos a Outbox y aprobación grupal de contratos permanecen pendientes.
 **Primera entrega:** 25/11/2026
 
@@ -27,6 +27,12 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **OpenSpec:** existe el cambio `openspec/changes/etapa-1-core-ticketera/` con `proposal.md`, `design.md`, `tasks.md` y dos specs; `openspec validate etapa-1-core-ticketera` fue reportado como exitoso y sin advertencias.
 - **Implementación Event Service:** en `feature/event-service` se registran commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4, JWT/JWKS), `100f1c2` (Etapa 5, publish + readiness Sales + token de servicio), `4fcf42b` (Etapa 6A, Transactional Outbox atómico) y `a650875` (Etapa 6B, worker Outbox + publisher RabbitMQ con resiliencia). No hay evidencia en este documento de auditoría independiente completa; los resultados se registran como ejecución reproducible en entorno de trabajo.
 - **Pendiente:** Identity/Sales reales, integración JWKS real con Identity, contrato definitivo de tokens internos, integración RabbitMQ real/end-to-end y topología Sales, idempotencia del consumidor, recuperación manual/auditada de eventos PUBLISHED previos a Outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
+
+## Actualización de estado al 08/12/2026
+
+- **Integración:** Identity, Event y Sales integrados en `integration/etapa-1`; línea base de pruebas verificada (Event 114, Identity 889, Sales 221, Ruff correcto en los tres) y corrección de dependencias B6 registrada en `d7f6e61`.
+- **P0 — autenticación interna:** se registra ADR-022 (Alternativa B: credenciales individuales por microservicio y JWT interno de corta duración emitido por Identity), con actualizaciones coherentes en contratos, OpenAPI, specs, design y tasks. **Solo documentación**: sin código, migraciones, dependencias ni cambios de base de datos. Sujeta a ratificación grupal; no autoriza P1.
+- **Pendiente:** ratificación grupal de ADR-022 y del contrato de tokens internos; implementación P1+ de emisión/consumo, rotación de credenciales y pruebas de integración real.
 
 ## Antecedentes de infraestructura comprobados al 17/11/2026
 
@@ -379,6 +385,38 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Consecuencias.** Requiere pruebas de concurrencia e idempotencia sobre PostgreSQL real, incluyendo el replay exacto de los cuatro resultados terminales de compra y la no persistencia de reservas fallidas; el worker y el consumidor diferido deberán validarse en fases posteriores. La decisión queda sujeta a revisión grupal y a la ratificación del TTL y de la política de retención.
 
+## ADR-022 — Autenticación interna de microservicios con credenciales por servicio y JWT de corta duración emitidos por Identity
+
+**Estado:** Propuesta aprobada por el responsable de integración para la fase documental P0; **pendiente de ratificación formal por los tres integrantes**. No implementada; no autoriza por sí sola el inicio de P1.
+
+**Contexto.** Event y Sales se invocan mutuamente por rutas `/internal/v1/...`. Ambos verificadores ya exigen `aud=ticketera-internal`, rol `SERVICE` y `sub` no vacío, pero en la integración actual los tokens internos llegan como un valor estático (`service_token`) por configuración y no existe emisión real en Identity. El workaround `issue_service_tokens.py` firma tokens leyendo la clave privada dentro de Identity, lo que no es operable, auditable ni sostenible. Se necesita un mecanismo que no comparta la clave privada, no dependa de un token eterno único y permita identificar al emisor de cada llamada.
+
+**Alternativas consideradas.**
+
+- **A) Token estático compartido por entorno (estado actual):** simple, pero sin identidad de emisor, con rotación manual, vida ilimitada y acoplamiento a un secreto de larga duración compartido.
+- **B) Credenciales individuales por microservicio + JWT interno de corta duración emitido por Identity (elegida):** separa secretos, permite identificar al emisor y mantiene verificación local por JWKS.
+- **C) mTLS o service mesh con identidades tipo SPIFFE:** más fuerte, pero excede la infraestructura y el alcance de la Etapa I.
+- **D) Introspección centralizada por request en Identity:** agrega latencia y convierte a Identity en dependencia en línea de cada llamada interna.
+- **E) Secreto simétrico compartido:** descartado por falta de separación de claves y de identidad de emisor.
+
+**Decisión (Alternativa B).**
+
+- Identity expone `POST /internal/v1/auth/service-token`, recibe `{clientId, clientSecret}` y responde `{accessToken, tokenType, expiresIn}`. No acepta el bearer de un usuario en esta ruta.
+- El token es un JWT RS256 firmado con la misma clave y publicado por el mismo JWKS que los tokens de usuario, con `iss=ticketera-identity`, `aud=ticketera-internal`, `sub=<clientId>`, `roles=["SERVICE"]`, `iat`, `exp` y `kid`. **No** se agrega `SERVICE` al enum ni a la base de roles de usuario y **no** se emite en login/registro.
+- **TTL propuesto: 120 segundos**, configurable con cota máxima y sin superar el máximo de usuario. La renovación se hace por caché en memoria con margen previo al vencimiento (propuesto 30 s).
+- **Credenciales independientes:** `event-service` y `sales-service` tienen `clientId`/`clientSecret` propios, provistos por entorno (`SecretStr`), nunca versionados ni registrados en logs. Un servicio solo puede obtener un token para su propio `clientId`; no hay impersonación.
+- **Autorización por emisor:** la audiencia compartida `ticketera-internal` no otorga acceso por sí sola. Cada endpoint interno valida además que el `sub` corresponda al llamador permitido (p. ej. Event acepta solo `sales-service` en `GET /internal/v1/events/{id}`; Sales acepta solo `event-service` en `GET /internal/v1/events/{id}/inventory-readiness`).
+- **Caché y renovación:** token por proceso en memoria, reutilización concurrente con lock (single-flight), timeout de emisión propuesto de 3 s y un único reintento ante 401 por token vencido. Sin persistencia en disco ni exposición en logs.
+- **Errores:** emisión con 401 (credenciales inválidas), 403 (cliente no habilitado), 422 (entrada inválida) y 503 (Identity no puede emitir por configuración/clave/caché). Consumidores internos: 401 (token ausente/inválido o token de usuario en ruta interna), 403 (emisor no autorizado para ese endpoint) y 503 (Identity/JWKS/configuración no disponible). Política fail-closed y sin mutación ante fallo.
+- **Transporte:** HTTPS/TLS fuera del entorno local aislado; dentro de la red de Compose local se permite HTTP solo como excepción de desarrollo.
+- **Sin migración de base de datos:** las credenciales de servicio se resuelven por configuración en P0/P1. Persistencia, rotación automática, revocación y mTLS quedan fuera de alcance.
+
+**Motivación.** Elimina el token eterno compartido y el uso de la clave privada fuera de Identity, permite identificar y autorizar al emisor por endpoint, conserva la verificación local por JWKS sin introspección por request y es compatible con los verificadores existentes (audiencia interna, rol `SERVICE`, `sub` string). El TTL corto reduce el impacto de una filtración.
+
+**Consecuencias.** Identity suma una operación interna y la responsabilidad de validar credenciales y emitir tokens. Event y Sales reemplazan el token estático por un cliente de adquisición/caché (P1+). Aumenta la dependencia operativa de Identity al iniciar una llamada interna; se mitiga con caché y fail-closed. Requiere pruebas de expiración, credenciales inválidas, configuración ausente, Identity caído, token de usuario en ruta interna, token interno en ruta de usuario y emisor no autorizado.
+
+**Trazabilidad.** `docs/contracts-etapa-1.md` §2.1/§3/§7; `docs/api/identity-openapi.yaml` (`POST /internal/v1/auth/service-token`); spec `authentication` ID-AUTH-11..14 / S37..S57; `design.md` ID.9; `tasks.md` ID-G. **Pendiente de ratificación grupal.**
+
 ## Bitácora de implementación y pruebas
 
 ### Resultados reportados por ejecución del agente
@@ -498,7 +536,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 1. **Revisión humana del código y docs:** revisar `DECISIONES-consolidado.md`, contratos propuestos, OpenSpec y `services/event-service/` antes de cualquier integración.
 2. **Aprobación grupal de contratos:** revisar y ratificar `docs/contracts-etapa-1.md`, OpenAPI YAML, `event.published.v1.schema.json` y formato de tokens internos; registrar acuerdo u objeciones en PR/reunión.
 3. **Alinear OpenAPI generado vs. contrato:** corregir/verificar componente `ErrorResponse` y discrepancias entre FastAPI/OpenAPI generado y contratos propuestos.
-4. **Seguridad interna/Identity real:** ratificar formato de tokens internos de microservicio (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna) e integrar JWKS real con Identity según ADR-012/ADR-019.
+4. **Seguridad interna/Identity real:** ratificar ADR-022 (credenciales por servicio y emisión de JWT interno de corta duración), el formato de tokens internos (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna), la autorización por emisor y el mapeo de errores; integrar JWKS real con Identity según ADR-012/ADR-019/ADR-022.
 5. **Pruebas de fallos y recuperación (Etapa 7 complementaria):** validar en entorno controlado unroutable/nack, desconexiones, restart broker, blocked connection, reintentos/backoff, reclaim stale y recuperación de worker; documentar evidencia y ajustes.
 6. **Topología e integración Sales/Event real:** definir con Sales topología exchange/queue/binding, contrato interno, consumo real de `event.published.v1` e idempotencia/dedupe por `messageId`/`(eventId,version)`.
 7. **PUBLISHED pre-Outbox:** definir decisión grupal/runbook manual auditado; no ejecutar recuperación automática.
@@ -526,6 +564,8 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Event Service Etapa 6B (worker Outbox + RabbitMQ) | Implementada; evidencia de integración real aislada en Etapa 7 | Equipo | 22/11/2026 (registro) | Commit `a650875`; 109 passed, 1 warning, 0 failed, 0 skipped; suite 3 corridas consecutivas sin fallos; PostgreSQL real en DBs temporales; RabbitMQ con mocks/fakes en unitarias |
 | Event Service Etapa 7 (integración aislada Docker/RabbitMQ) | Cierre técnico en entorno controlado; pendientes fallos/recuperación e integración real | Equipo | 22/11/2026 (registro) | Commit `f0cc154`; smoke real exitoso: `ok: true`, Outbox `SENT`, `attempts: 1`, `last_error: null`, `event.published.v1` recibido con `deliveryMode: 2`; PostgreSQL descartable + mocks Identity/Sales + RabbitMQ existente; sin modificar infraestructura compartida |
 | Tokens internos de microservicio | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | Definir `sub`, claim `SERVICE`/roles, `iss`, `aud` interna y emisión |
+| Autenticación interna de microservicios (ADR-022) | Alternativa B aprobada para P0 documental; ratificación grupal pendiente | Equipo | 08/12/2026 (propuesta) | Credenciales por servicio; JWT `ticketera-internal` TTL 120 s; autorización por emisor |
+| Emisión/consumo real de tokens internos | Planificado (P1+); no implementado | Equipo | — | Requiere autorización posterior; ver ID-G en `tasks.md` |
 | Tratamiento de errores JWKS | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | 401 token inválido; 503 JWKS no disponible/configuración faltante |
 | PUBLISHED pre-Outbox | Limitación conocida; recuperación automática descartada | Equipo | 22/11/2026 (registro) | Requiere decisión grupal/runbook manual auditado; no ejecutar backfill automático |
 | Semántica entrega Outbox 6B/7 | At-least-once validada en flujo básico; exactly-once no garantizada | Equipo | 22/11/2026 (registro) | Posibles duplicados tras ACK+fallo DB/reclaim; consumidor debe dedupe por `messageId`/`(eventId,version)` |
@@ -543,7 +583,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
-- Las ADR-016 a ADR-021 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A, 6B y 7), la propuesta de seguridad JWT/JWKS/auth interna y la propuesta de implementación del Sales Service; no reemplazan ni eliminan ADR previas.
+- Las ADR-016 a ADR-022 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A, 6B y 7), la propuesta de seguridad JWT/JWKS/auth interna, la propuesta de implementación del Sales Service y la decisión de autenticación interna de microservicios (ADR-022); no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento

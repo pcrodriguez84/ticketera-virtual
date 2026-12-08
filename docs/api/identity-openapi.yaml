@@ -4,12 +4,15 @@ info:
   version: 0.1.0-propuesta
   description: PROPUESTA para revisión grupal. Roles ADMIN/EVENT_OWNER/CUSTOMER; JWT RS256; issuer propuesto ticketera-identity,
     audience pública ticketera-api; audience interna ticketera-internal. TTL, alta privilegiada y rotación por ratificar.
+    Incluye emisión interna de tokens de servicio con credenciales propias (ADR-022, pendiente de ratificación grupal).
 servers:
 - url: http://localhost
   description: URL lógica del servicio; configurar puerto por despliegue
 tags:
 - name: Auth
 - name: Users
+- name: Internal
+  description: Emisión de credenciales para microservicios; no destinada a clientes públicos
 paths:
   /v1/auth/register:
     post:
@@ -80,6 +83,49 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422': *id002
+  /internal/v1/auth/service-token:
+    post:
+      tags:
+      - Internal
+      summary: Emitir token interno de servicio
+      description: Emisión de JWT para microservicios a partir de credenciales propias (clientId/clientSecret).
+        No acepta el bearer de un usuario. Solo red interna; fuera del entorno local aislado debe usarse HTTPS/TLS.
+        Propuesta ADR-022 pendiente de ratificación grupal.
+      operationId: issueServiceToken
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceTokenRequest'
+      responses:
+        '200':
+          description: Token interno de servicio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceTokenResponse'
+        '401':
+          description: Credenciales de servicio inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Cliente no habilitado para emitir token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': *id002
+        '503':
+          description: Identity no puede emitir (configuración, clave o caché no disponible)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/users/me:
     get:
       tags:
@@ -223,6 +269,41 @@ components:
           type: integer
           minimum: 1
           description: Segundos hasta vencimiento
+    ServiceTokenRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - clientId
+      - clientSecret
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+          description: Identificador del microservicio emisor (por ejemplo, event-service o sales-service)
+        clientSecret:
+          type: string
+          minLength: 1
+          writeOnly: true
+          description: Secreto propio del servicio; nunca se registra ni se devuelve
+    ServiceTokenResponse:
+      type: object
+      required:
+      - accessToken
+      - tokenType
+      - expiresIn
+      properties:
+        accessToken:
+          type: string
+          description: JWT RS256 con iss=ticketera-identity, aud=ticketera-internal, sub=clientId,
+            roles=["SERVICE"], iat, exp y kid
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+          maximum: 120
+          description: Segundos hasta vencimiento; TTL propuesto de 120 s, pendiente de ratificación
     Jwks:
       type: object
       required:
