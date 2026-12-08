@@ -44,7 +44,16 @@ def _settings() -> Settings:
     )
 
 
-def _token(private_pem, *, aud="ticketera-api", roles=None, sub=None, exp=None):
+def _token(
+    private_pem,
+    *,
+    aud="ticketera-api",
+    roles=None,
+    sub=None,
+    exp=None,
+    algorithm="RS256",
+    kid="k1",
+):
     now = datetime.now(UTC)
     payload = {
         "sub": str(sub or uuid4()),
@@ -55,7 +64,9 @@ def _token(private_pem, *, aud="ticketera-api", roles=None, sub=None, exp=None):
     }
     if roles is not None:
         payload["roles"] = roles
-    return jwt.encode(payload, private_pem, algorithm="RS256", headers={"kid": "k1"})
+    headers = {} if kid is None else {"kid": kid}
+    key = private_pem if algorithm == "RS256" else "fixture-hmac-secret-32-bytes-long"
+    return jwt.encode(payload, key, algorithm=algorithm, headers=headers)
 
 
 def test_valid_user_token_is_accepted() -> None:
@@ -119,10 +130,48 @@ def test_malformed_roles_are_rejected() -> None:
 
 
 def test_missing_jwks_url_fails_closed() -> None:
+    private_pem, _ = _rsa_pair()
     verifier = JWTVerifier(Settings(jwt_jwks_url=""))
+
+    with pytest.raises(AppError) as exc:
+        verifier.verify(_token(private_pem), expected_audience="ticketera-api")
+
+    assert exc.value.status_code == 503
+    assert exc.value.code == "AUTH_UNAVAILABLE"
+
+
+class RecordingJWKSClient:
+    def __init__(self):
+        self.calls = 0
+
+    def get_signing_key(self, token):
+        self.calls += 1
+        raise AssertionError("JWKS must not be queried for an invalid header")
+
+
+def test_malformed_token_is_rejected_without_querying_jwks() -> None:
+    jwks = RecordingJWKSClient()
+    verifier = JWTVerifier(_settings(), jwks_client=jwks)
 
     with pytest.raises(AppError) as exc:
         verifier.verify("not-a-jwt", expected_audience="ticketera-api")
 
-    assert exc.value.status_code == 503
-    assert exc.value.code == "AUTH_UNAVAILABLE"
+    assert exc.value.status_code == 401
+    assert jwks.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "kid"),
+    [("HS256", "k1"), ("RS256", None), ("RS256", ""), ("RS256", " ")],
+)
+def test_invalid_jwt_header_is_rejected_without_querying_jwks(algorithm, kid) -> None:
+    private_pem, _ = _rsa_pair()
+    jwks = RecordingJWKSClient()
+    verifier = JWTVerifier(_settings(), jwks_client=jwks)
+    token = _token(private_pem, algorithm=algorithm, kid=kid)
+
+    with pytest.raises(AppError) as exc:
+        verifier.verify(token, expected_audience="ticketera-api")
+
+    assert exc.value.status_code == 401
+    assert jwks.calls == 0

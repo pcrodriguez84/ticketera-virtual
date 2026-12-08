@@ -1,7 +1,10 @@
+import logging
+
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
 
 
 def test_settings_defaults_are_safe() -> None:
@@ -18,7 +21,11 @@ def test_settings_defaults_are_safe() -> None:
     assert settings.reservation_expiration_batch_size == 100
     assert settings.reservation_expiration_poll_seconds == 5.0
     assert settings.payment_simulation_approve is True
-    assert settings.service_token == ""
+    assert settings.identity_base_url == ""
+    assert settings.internal_client_secret is None
+    assert settings.identity_token_timeout_seconds == 3.0
+    assert settings.allow_insecure_internal_http is False
+    assert not hasattr(settings, "service_token")
 
 
 def test_settings_read_environment_variables(monkeypatch) -> None:
@@ -31,6 +38,10 @@ def test_settings_read_environment_variables(monkeypatch) -> None:
     monkeypatch.setenv("SALES_SERVICE_INVENTORY_SEAT_BATCH_SIZE", "250")
     monkeypatch.setenv("SALES_SERVICE_RESERVATION_EXPIRATION_BATCH_SIZE", "25")
     monkeypatch.setenv("SALES_SERVICE_RESERVATION_EXPIRATION_POLL_SECONDS", "1.5")
+    monkeypatch.setenv("SALES_SERVICE_IDENTITY_BASE_URL", "https://identity:8001")
+    monkeypatch.setenv("SALES_SERVICE_INTERNAL_CLIENT_SECRET", "fixture-secret")
+    monkeypatch.setenv("SALES_SERVICE_IDENTITY_TOKEN_TIMEOUT_SECONDS", "2.5")
+    monkeypatch.setenv("SALES_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP", "true")
 
     settings = Settings()
 
@@ -43,6 +54,11 @@ def test_settings_read_environment_variables(monkeypatch) -> None:
     assert settings.inventory_seat_batch_size == 250
     assert settings.reservation_expiration_batch_size == 25
     assert settings.reservation_expiration_poll_seconds == 1.5
+    assert settings.identity_base_url == "https://identity:8001"
+    assert settings.internal_client_secret.get_secret_value() == "fixture-secret"
+    assert settings.identity_token_timeout_seconds == 2.5
+    assert settings.allow_insecure_internal_http is True
+    assert "fixture-secret" not in repr(settings)
 
 
 @pytest.mark.parametrize(
@@ -67,3 +83,56 @@ def test_get_settings_is_cached(monkeypatch) -> None:
 
     assert first is second
     assert first.service_name == "sales-cached"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"jwt_user_audience": "ticketera-internal"},
+        {"jwt_internal_audience": "ticketera-api"},
+        {"jwt_algorithms": ("HS256",)},
+        {"jwt_algorithms": ("RS256", "HS256")},
+    ],
+)
+def test_settings_require_audience_separation_and_rs256(overrides) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**overrides)
+
+
+@pytest.mark.parametrize("environment", ["local", "test"])
+def test_http_requires_explicit_isolated_environment_opt_in(environment) -> None:
+    url = "http://identity:8001"
+    assert not Settings(environment=environment).internal_url_allowed(url)
+    assert Settings(
+        environment=environment, allow_insecure_internal_http=True
+    ).internal_url_allowed(url)
+
+
+def test_demo_never_allows_http_even_with_explicit_flag() -> None:
+    settings = Settings(environment="demo", allow_insecure_internal_http=True)
+    assert not settings.internal_url_allowed("http://identity:8001")
+    assert settings.internal_url_allowed("https://identity:8001")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "not-a-url",
+        "ftp://identity:8001",
+        "https://user:secret@identity:8001",
+        "https://identity:8001/jwks?token=secret",
+        "https://identity:8001/jwks#secret",
+        "https://identity:invalid/jwks",
+    ],
+)
+def test_internal_urls_reject_credentials_and_invalid_destinations(url) -> None:
+    assert not Settings().internal_url_allowed(url)
+
+
+def test_debug_does_not_enable_http_credential_logging() -> None:
+    configure_logging(Settings(log_level="DEBUG"))
+
+    assert logging.getLogger("httpx").level == logging.INFO
+    assert logging.getLogger("httpcore").level == logging.INFO
+    assert logging.getLogger("hpack").level == logging.WARNING

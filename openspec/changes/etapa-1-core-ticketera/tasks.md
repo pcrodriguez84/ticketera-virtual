@@ -217,8 +217,26 @@ margen, single-flight de éxito/fallo, timeout, replay condicional único y
 denegación de HTTP en demo. La regresión de publicación comprueba DRAFT,
 versión, publishedAt y outbox sin cambios ante fallo de autenticación.
 ID-G.10/.11: configuración y evidencia local en
-`services/event-service/integration/README.md` (149 aprobadas); TLS operativo,
-aprovisionamiento, Sales y validación integral pendientes. Esta evidencia no
-cierra ninguna casilla compartida ni modifica la ratificación de ADR-022.
+`services/event-service/integration/README.md` (149 aprobadas); al cierre de P2
+quedaban pendientes TLS operativo, aprovisionamiento, Sales y validación integral.
+Esta evidencia no cierra ninguna casilla compartida ni modifica la ratificación
+de ADR-022.
 
-**Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. ID-G.7/.8 siguen sin implementar. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.
+**P3 — evidencia parcial de Sales (08/12/2026).** ID-G.7/.8/.9: el proveedor
+propio consume ID-AUTH-11/12 (S37–S45) como `sales-service`;
+`test_identity_token_provider` y `test_event_catalog_http_client` cubren
+credenciales, JWT, caché, single-flight, replay y errores sanitizados. Para
+ID-AUTH-13 (S46–S51), `test_service_auth`, `test_auth_jwt` y `test_jwks_cache`
+verifican `event-service`, roles, audiencias, firma, expiración y JWKS. El
+endurecimiento final rechaza cabeceras inválidas sin consultar JWKS y configura
+`urllib` sin proxies del entorno, sin redirecciones y con TLS verificado. Para
+ID-AUTH-14 (S52–S57), las mismas pruebas cubren margen, concurrencia, timeout,
+un único replay elegible, generaciones nuevas y política HTTP/HTTPS. Las
+regresiones con PostgreSQL temporal verifican ausencia de transacción activa
+en el GET y preservación de inventario, reservas e idempotencia. ID-G.10/.11:
+`services/sales-service/docs/p3-autenticacion-interna.md` registra 288 casos
+aprobados (221 base + 67), Ruff y controles; quedan pendientes aprovisionamiento,
+TLS, revisión grupal e integración real. Etapa G no se modificó ni ejecutó.
+No se cierra ninguna casilla compartida ni cambia la ratificación de ADR-022.
+
+**Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. Al cierre de P1, ID-G.7/.8 seguían sin implementar; P2 y P3 registran su evidencia por separado. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.

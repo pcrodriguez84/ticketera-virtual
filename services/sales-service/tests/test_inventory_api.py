@@ -13,12 +13,14 @@ from app.api.deps import (
     get_event_catalog_client,
 )
 from app.application.ports.event_catalog import EventSnapshot
+from app.application.use_cases.inventory import put_inventory
 from app.core.errors import AppError
 from app.domain.inventory import ZoneDraft, ZoneKind
 from app.infrastructure.db.repositories.inventory_repository import (
     SqlAlchemyInventoryRepository,
 )
 from app.main import app
+from app.schemas.inventory import InventoryPut
 
 
 class FakeEventCatalogClient:
@@ -187,6 +189,70 @@ def test_put_inventory_event_unavailable(client, event_client) -> None:
 
     assert response.status_code == 503
     assert response.json()["code"] == "EVENT_SERVICE_UNAVAILABLE"
+
+
+def test_put_inventory_auth_failure_preserves_existing_inventory(
+    client, event_client, migrated_database
+) -> None:
+    event_id = uuid4()
+    auth()
+    write_inventory(
+        migrated_database,
+        event_id,
+        [ZoneDraft(code="OLD", name="Old", kind=ZoneKind.GENERAL, capacity=2)],
+    )
+    event_client.exc = AppError(
+        503, "EVENT_SERVICE_UNAVAILABLE", "Event service unavailable"
+    )
+
+    response = client.put(f"/v1/events/{event_id}/inventory", json=payload())
+
+    assert response.status_code == 503
+    with migrated_database["engine"].connect() as connection:
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT code || ':' || available FROM sales.zones "
+                    "WHERE event_id=:id"
+                ),
+                {"id": event_id},
+            )
+            == "OLD:2"
+        )
+        assert connection.scalar(text("SELECT count(*) FROM sales.reservations")) == 0
+        assert (
+            connection.scalar(text("SELECT count(*) FROM sales.idempotency_keys")) == 0
+        )
+
+
+def test_inventory_event_lookup_has_no_active_business_transaction(
+    migrated_database,
+) -> None:
+    event_id = uuid4()
+    owner_id = uuid4()
+    engine = migrated_database["engine"]
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with Session() as session:
+        states = []
+
+        class TransactionProbe:
+            def get_event(self, requested_id, *, correlation_id):
+                states.append(session.in_transaction())
+                return event_snapshot(requested_id, owner_id)
+
+        result = put_inventory(
+            event_id,
+            InventoryPut.model_validate(payload()),
+            AuthenticatedUser(user_id=owner_id, roles={"EVENT_OWNER"}),
+            repo=SqlAlchemyInventoryRepository(session),
+            session=session,
+            event_catalog=TransactionProbe(),
+            correlation_id="transaction-probe",
+            seat_batch_size=100,
+        )
+
+    assert result.event_id == event_id
+    assert states == [False]
 
 
 def test_put_inventory_rejects_published_event(client, event_client) -> None:

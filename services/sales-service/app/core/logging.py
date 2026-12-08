@@ -35,6 +35,10 @@ def configure_logging(settings: Settings) -> None:
 
     root = logging.getLogger()
     root.setLevel(settings.log_level)
+    # HTTP libraries may expose headers at DEBUG; credentials never need them.
+    logging.getLogger("httpx").setLevel(logging.INFO)
+    logging.getLogger("httpcore").setLevel(logging.INFO)
+    logging.getLogger("hpack").setLevel(logging.WARNING)
     if not _configured:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(JsonFormatter())

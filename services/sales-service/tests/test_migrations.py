@@ -121,16 +121,13 @@ def test_migrations_use_configured_schema(migrated_database, monkeypatch):
         )
         try:
             with admin_engine.connect() as connection:
-                connection.execute(
-                    text(
-                        """
-                        SELECT pg_terminate_backend(pid)
-                        FROM pg_stat_activity
-                        WHERE datname = :db AND pid <> pg_backend_pid()
-                        """
-                    ),
-                    {"db": test_db},
+                connection.execute(text(f'DROP DATABASE "{test_db}" WITH (FORCE)'))
+                assert (
+                    connection.scalar(
+                        text("SELECT 1 FROM pg_database WHERE datname=:db"),
+                        {"db": test_db},
+                    )
+                    is None
                 )
-                connection.execute(text(f'DROP DATABASE IF EXISTS "{test_db}"'))
         finally:
             admin_engine.dispose()

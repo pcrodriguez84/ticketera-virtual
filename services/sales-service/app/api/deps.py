@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.application.ports.event_catalog import EventCatalogClient
+from app.application.ports.service_token_provider import ServiceTokenProvider
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, new_correlation_id
 from app.infrastructure.auth.jwt import JWTVerifier
@@ -113,12 +114,15 @@ def get_current_service(
     token = _bearer_token(request)
     principal = verifier.verify(token, expected_audience=settings.jwt_internal_audience)
     roles = set(principal.roles)
-    if "SERVICE" not in roles:
+    roles_claim = principal.claims.get("roles")
+    if (
+        not isinstance(roles_claim, list)
+        or "SERVICE" not in roles_claim
+        or principal.subject != "event-service"
+    ):
         raise AppError(
-            status_code=403, code="FORBIDDEN", message="Service role required"
+            status_code=403, code="FORBIDDEN", message="Service not authorized"
         )
-    if not principal.subject.strip():
-        raise AppError(status_code=401, code="UNAUTHORIZED", message="Invalid token")
     return ServicePrincipal(
         subject=principal.subject, roles=roles, audience=principal.audience
     )
@@ -163,8 +167,19 @@ PurchaseRepositoryDep = Annotated[
 ]
 
 
-def get_event_catalog_client(settings: SettingsDep) -> EventCatalogClient:
-    return HttpEventCatalogClient(settings)
+def get_service_token_provider(request: Request) -> ServiceTokenProvider:
+    return request.app.state.service_tokens
+
+
+ServiceTokenProviderDep = Annotated[
+    ServiceTokenProvider, Depends(get_service_token_provider)
+]
+
+
+def get_event_catalog_client(
+    settings: SettingsDep, token_provider: ServiceTokenProviderDep
+) -> EventCatalogClient:
+    return HttpEventCatalogClient(settings, token_provider)
 
 
 EventCatalogClientDep = Annotated[EventCatalogClient, Depends(get_event_catalog_client)]

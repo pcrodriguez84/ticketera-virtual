@@ -380,6 +380,7 @@ def test_event_service_unavailable(client, event_client, migrated_database) -> N
     event_client.exc = AppError(
         503, "EVENT_SERVICE_UNAVAILABLE", "Event service unavailable"
     )
+    write_inventory(migrated_database, event_id, [general_zone(capacity=2)])
 
     response = client.post(
         "/v1/reservations",
@@ -391,6 +392,17 @@ def test_event_service_unavailable(client, event_client, migrated_database) -> N
     assert response.json()["code"] == "EVENT_SERVICE_UNAVAILABLE"
     assert count_rows(migrated_database, ReservationModel) == 0
     assert count_rows(migrated_database, IdempotencyKeyModel) == 0
+    with migrated_database["engine"].connect() as connection:
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT available FROM sales.zones "
+                    "WHERE event_id=:event_id AND code='G'"
+                ),
+                {"event_id": event_id},
+            )
+            == 2
+        )
 
 
 def test_event_not_published(client, event_client, migrated_database) -> None:
@@ -593,6 +605,40 @@ def test_partial_failure_rolls_back_general_capacity(
     assert count_rows(migrated_database, IdempotencyKeyModel) == 1
 
 
+def test_reservation_event_lookup_has_no_active_business_transaction(
+    migrated_database,
+) -> None:
+    event_id = uuid4()
+    write_inventory(migrated_database, event_id, [general_zone(capacity=1)])
+    Session = sessionmaker(
+        bind=migrated_database["engine"], autoflush=False, autocommit=False
+    )
+    with Session() as session:
+        states = []
+
+        class TransactionProbe:
+            def get_event(self, requested_id, *, correlation_id):
+                states.append(session.in_transaction())
+                return event_snapshot(requested_id)
+
+        result = create_reservation(
+            ReservationCreate.model_validate(
+                reservation_payload(event_id, {"zoneCode": "G", "quantity": 1})
+            ),
+            AuthenticatedUser(user_id=uuid4(), roles={"CUSTOMER"}),
+            idempotency_key="transaction-probe-key",
+            correlation_id="transaction-probe",
+            repo=SqlAlchemyReservationRepository(session),
+            inventory_repo=SqlAlchemyInventoryRepository(session),
+            session=session,
+            event_catalog=TransactionProbe(),
+            reservation_ttl_seconds=600,
+        )
+
+    assert result.status.value == "HELD"
+    assert states == [False]
+
+
 def test_replays_reservation_without_calling_event_again(
     client, event_client, migrated_database
 ) -> None:
@@ -606,6 +652,10 @@ def test_replays_reservation_without_calling_event_again(
         "/v1/reservations",
         json=payload,
         headers=headers(key="replay-key-01", correlation="corr-first"),
+    )
+    # Identity/Event are unavailable if a replay incorrectly tries to call them.
+    event_client.exc = AppError(
+        503, "EVENT_SERVICE_UNAVAILABLE", "Event service unavailable"
     )
     second = client.post(
         "/v1/reservations",

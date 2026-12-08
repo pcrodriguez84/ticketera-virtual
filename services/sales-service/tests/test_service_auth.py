@@ -164,7 +164,7 @@ def test_readiness_accepts_service_token(db_client, service_verifier, rsa_keys) 
     assert response.json()["ready"] is False
 
 
-def test_readiness_accepts_service_token_with_non_uuid_subject(
+def test_readiness_rejects_service_token_with_wrong_subject(
     db_client, service_verifier, rsa_keys
 ) -> None:
     private_pem, _ = rsa_keys
@@ -180,10 +180,11 @@ def test_readiness_accepts_service_token_with_non_uuid_subject(
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 403
+    assert response.json()["code"] == "FORBIDDEN"
 
 
-def test_readiness_accepts_singular_service_role(
+def test_readiness_rejects_singular_service_role(
     db_client, service_verifier, rsa_keys
 ) -> None:
     private_pem, _ = rsa_keys
@@ -198,7 +199,8 @@ def test_readiness_accepts_singular_service_role(
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 403
+    assert response.json()["code"] == "FORBIDDEN"
 
 
 def test_readiness_rejects_expired_service_token(
@@ -276,3 +278,45 @@ def test_readiness_jwks_failure_returns_503(
 
     assert response.status_code == 503
     assert response.json()["code"] == "AUTH_UNAVAILABLE"
+
+
+def test_readiness_rejects_non_exact_subject(
+    db_client, service_verifier, rsa_keys
+) -> None:
+    token = _make_token(rsa_keys[0], roles=["SERVICE"], sub=" event-service ")
+    response = db_client.get(
+        f"/internal/v1/events/{uuid4()}/inventory-readiness",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_readiness_rejects_mixed_audiences(
+    db_client, service_verifier, rsa_keys
+) -> None:
+    token = _make_token(
+        rsa_keys[0],
+        roles=["SERVICE"],
+        aud=["ticketera-internal", "ticketera-api"],
+    )
+    response = db_client.get(
+        f"/internal/v1/events/{uuid4()}/inventory-readiness",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_internal_token_is_not_accepted_as_a_user(
+    db_client, service_verifier, rsa_keys
+) -> None:
+    token = _make_token(rsa_keys[0], roles=["SERVICE"])
+    response = db_client.put(
+        f"/v1/events/{uuid4()}/inventory",
+        headers={"Authorization": f"Bearer {token}"},
+        json={},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHORIZED"
