@@ -24,6 +24,7 @@ class StaticTokenProvider:
 def settings():
     return Settings(
         sales_base_url="http://sales.test",
+        allow_insecure_internal_http=True,
         sales_readiness_timeout_seconds=0.5,
     )
 

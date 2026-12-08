@@ -2,6 +2,7 @@ name: ticketera-es7
 
 x-event-service-env: &event-service-env
   EVENT_SERVICE_ENVIRONMENT: ${EVENT_SERVICE_ENVIRONMENT:-test}
+  EVENT_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP: ${EVENT_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP:-false}
   EVENT_SERVICE_LOG_LEVEL: ${EVENT_SERVICE_LOG_LEVEL:-INFO}
   EVENT_SERVICE_DATABASE_URL: ${EVENT_SERVICE_DATABASE_URL:-postgresql+psycopg://event_integration:event_integration_dev@postgres-integration:5432/event_service_integration}
   EVENT_SERVICE_DB_SCHEMA: ${EVENT_SERVICE_DB_SCHEMA:-events}

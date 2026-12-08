@@ -43,6 +43,35 @@ concurrencia usan dobles; una prueba usa HTTP real en loopback con los mocks
 ES7 de emisor/JWKS y readiness. No acredita TLS de despliegue, RabbitMQ real
 ni la integración de los tres servicios.
 
+### P4A — configuración y evidencia de Event
+
+Emisión, JWKS y readiness exigen HTTPS de forma predeterminada. Para usar los
+dobles ES7 por HTTP se deben configurar **ambos** `EVENT_SERVICE_ENVIRONMENT=test`
+y `EVENT_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP=true` (ver `env.integration.example`).
+La excepción también funciona en `local`, nunca en `demo`. Usar URLs sin
+credenciales, query ni fragmento; un destino inválido falla antes de la llamada.
+Los clientes no siguen redirecciones ni usan proxies del entorno y verifican
+el certificado y el hostname en HTTPS. No registrar ni volcar la configuración.
+
+Con el venv `/tmp/ticketera-baseline/venvs/event-service`, desde el directorio
+del servicio, definir `EVENT_SERVICE_TEST_ADMIN_DATABASE_URL` para una conexión
+administrativa de prueba a `postgres` con permiso de crear bases descartables.
+La fixture crea una `event_service_test_<uuid>` por sesión y solo migra esa base.
+
+```bash
+python -m pytest tests/test_{config,auth_jwt,jwks_cache,identity_token_provider,sales_readiness_http_client,internal_events_api,publish_event_api,publish_outbox_atomicity}.py
+python -m pytest
+ruff check .
+ruff format --check .
+python -m pip check
+```
+
+Resultado: 109 focalizadas; luego 172 en la suite (149 anteriores + 23), sin
+omisiones. Un aviso de deprecación de Starlette/TestClient por HTTPX. Cero bases
+`event_service_test_*` al inicio y al final; los finalizadores comprobaron cada
+eliminación. Ruff y pip check conformes. El alcance incluye publicación,
+readiness y atomicidad de Outbox con PostgreSQL; usa dobles para los pares REST.
+
 ## Infra verificada (Ubuntu)
 - RabbitMQ: contenedor `ticketera-rabbitmq`, red Docker `ticketera_default`, hostname interno `rabbitmq`, puerto AMQP `5672`.
 - La integración se conecta a RabbitMQ por la red externa `ticketera_default` (no `host.docker.internal`).

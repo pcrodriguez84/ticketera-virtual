@@ -239,4 +239,12 @@ aprobados (221 base + 67), Ruff y controles; quedan pendientes aprovisionamiento
 TLS, revisión grupal e integración real. Etapa G no se modificó ni ejecutó.
 No se cierra ninguna casilla compartida ni cambia la ratificación de ADR-022.
 
+**P4A — evidencia de Event para ID-G.7–.11.** `test_config`, `test_auth_jwt` y
+`test_jwks_cache` verifican el opt-in HTTP local/test, URL y configuración JWT,
+rechazo de cabeceras antes de JWKS y distinción 401/403/503 (S46–S51, S57).
+Regresión del proveedor, replay, readiness y publicación con Outbox (S52–S56):
+109 focalizadas y 172 en la suite de Event sin skips; PostgreSQL descartable
+eliminado. Ver `services/event-service/integration/README.md`, sección P4A.
+No acredita aprovisionamiento, TLS de despliegue, revisión grupal ni integración real.
+
 **Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. Al cierre de P1, ID-G.7/.8 seguían sin implementar; P2 y P3 registran su evidencia por separado. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.

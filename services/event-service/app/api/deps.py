@@ -52,6 +52,8 @@ def get_jwt_verifier(settings: SettingsDep) -> JWTVerifier:
     # Cache verifier/client per settings identity to avoid per-request JWKS setup.
     cache = getattr(get_jwt_verifier, "_cache", {})
     key = (
+        settings.environment,
+        settings.allow_insecure_internal_http,
         settings.jwt_jwks_url,
         settings.jwt_jwks_cache_ttl_seconds,
         settings.jwt_jwks_timeout_seconds,

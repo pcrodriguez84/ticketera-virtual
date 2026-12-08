@@ -30,8 +30,7 @@ def setup(key, monkeypatch):
     clear_jwks_cache()
     public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
     monkeypatch.setattr(
-        jwt.PyJWKClient,
-        "fetch_data",
+        "app.infrastructure.auth.jwt._TrustedKeySet.fetch_data",
         lambda self: {"keys": [dict(public, kid="k", alg="RS256", use="sig")]},
     )
     settings = Settings(
@@ -285,6 +284,7 @@ def test_es7_protocol_over_loopback(monkeypatch):
             internal_client_secret="local-fixture",
             jwt_issuer="ticketera-integration",
             environment="test",
+            allow_insecure_internal_http=True,
         )
         http = stack.enter_context(httpx.Client(trust_env=False))
         provider = IdentityTokenProvider(cfg, http, JWTVerifier(cfg))
