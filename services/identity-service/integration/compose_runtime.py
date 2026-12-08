@@ -13,6 +13,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
+from uuid import uuid4
 
 import psycopg
 import sqlalchemy as sa
@@ -108,6 +109,17 @@ def prepare():
                 }
             ),
         )
+    write_new(
+        TESTING / "bootstrap.json",
+        json.dumps(
+            {
+                "run_id": run_id,
+                "username": f"identity_bootstrap_{run_id}",
+                "password": secrets.token_urlsafe(36),
+                "operator_id": str(uuid4()),
+            }
+        ),
+    )
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     write_new(
         KEYS / "private.pem",
@@ -165,6 +177,7 @@ def connection_url(credentials):
         f"identity_app_{run_id}",
         f"identity_test_{run_id}",
         f"identity_migrator_{run_id}",
+        f"identity_bootstrap_{run_id}",
     ):
         raise ValueError("Invalid B6 database account")
     return URL.create(
@@ -207,8 +220,9 @@ def setup():
     admin = document(ADMIN / "credentials.json")
     application = document(APPLICATION / "credentials.json")
     testing = document(TESTING / "credentials.json")
+    bootstrap = document(TESTING / "bootstrap.json")
     run_id = admin["run_id"]
-    if application["run_id"] != run_id or testing["run_id"] != run_id:
+    if any(c["run_id"] != run_id for c in (application, testing, bootstrap)):
         raise ValueError("B6 run mismatch")
     secret = MigratorSecrets(
         run_id=run_id,
@@ -343,6 +357,34 @@ def setup():
                     "GRANT " + grants + " ON identity.users, identity.user_roles TO {}"
                 ).format(name)
             )
+        conn.execute(
+            sql.SQL("GRANT DELETE ON identity.user_roles TO {}").format(
+                sql.Identifier(application["username"])
+            )
+        )
+        bootstrap_name = sql.Identifier(bootstrap["username"])
+        conn.execute(
+            sql.SQL(
+                "CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB "
+                "NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
+            ).format(bootstrap_name, sql.Literal(bootstrap["password"]))
+        )
+        conn.execute(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(plan.database), bootstrap_name
+            )
+        )
+        conn.execute(
+            sql.SQL("GRANT USAGE ON SCHEMA identity TO {}").format(bootstrap_name)
+        )
+        conn.execute(
+            sql.SQL("GRANT SELECT ON identity.users TO {}").format(bootstrap_name)
+        )
+        conn.execute(
+            sql.SQL("GRANT SELECT, INSERT ON identity.user_roles TO {}").format(
+                bootstrap_name
+            )
+        )
         conn.execute(
             sql.SQL("GRANT SELECT ON identity.alembic_version TO {}").format(
                 sql.Identifier(testing["username"])
@@ -522,7 +564,8 @@ def validate_application_privileges(conn):
             OR has_database_privilege(current_database(), 'CREATE,TEMP')
             OR has_schema_privilege('identity', 'CREATE')
             OR has_table_privilege('identity.users', 'UPDATE,DELETE,TRUNCATE')
-            OR has_table_privilege('identity.user_roles', 'UPDATE,DELETE,TRUNCATE')
+            OR has_table_privilege('identity.user_roles', 'UPDATE,TRUNCATE')
+            OR NOT has_table_privilege('identity.user_roles', 'DELETE')
         FROM pg_roles WHERE rolname = current_user
     """)
     ).scalar_one()

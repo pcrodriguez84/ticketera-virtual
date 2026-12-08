@@ -1,5 +1,35 @@
 # Identity Service — persistencia, registro y autenticación
 
+## B7 — administración implementada y validación completada
+
+GET /v1/admin/users/{userId}/roles y PUT/DELETE
+/v1/admin/users/{userId}/roles/{role} requieren ADMIN en JWT y vigente en DB.
+Se preservan roles múltiples sin jerarquía, idempotencia y mínimo un rol/ADMIN.
+Bootstrap por CLI controlada, bloqueo transaccional compartido y auditoría JSON
+stdout no durable. No cambia JWT ni se promete revocación global inmediata.
+Ver `docs/b7-administration.md` para permisos, cuenta CLI independiente, pruebas,
+trazabilidad y procedimiento Docker Desktop preparado. No hay migraciones nuevas.
+La cuenta de aplicación ahora necesita DELETE solo en identity.user_roles;
+las cifras y la matriz B6 siguientes son antecedentes de su baseline anterior.
+Validación B7 offline actual: **1117 passed**, Ruff/formato/pip check correctos.
+La tercera integración real, ejecutada por el usuario con PostgreSQL 17 en Docker
+Desktop, aprobó **20 passed in 34.96s**, sin fallos ni errores: diez casos del
+baseline adaptado y diez de administración/CLI/concurrencia B7. Prepare, PostgreSQL
+e Identity saludables; setup correcto; Compose informó eliminación de cinco
+contenedores, cuatro volúmenes y la red aislada. Esta evidencia es independiente
+de las **1117 pruebas offline** y de los resultados históricos B6.
+La primera corrida posterior del usuario resultó **11 passed, 2 failed, 7 errors**;
+aprobaron los diez heredados/adaptados B6. La segunda corrida resultó **10 passed,
+3 failed, 7 errors**; la traza sanitizada localizó el rechazo de `rowcount != 1`
+después de ejecutar INSERT. Se agregó `preserve_rowcount=True` y se requiere
+SQLAlchemy >=2.0.28, conservando ese rechazo y las opciones de DELETE. Las 16
+regresiones nuevas son offline; la tercera corrida real acreditó los 20 casos.
+También se corrigió el negativo que aprobaba por INTERNAL_ERROR genérico. Ver
+`docs/b7-integration-diagnostics.md` para el procedimiento y
+`docs/b7-precommit-review.md` para imagen/proyecto, alcance y propuesta de commit.
+OpenSpec B7: **14/14 tareas completas**, pendiente de revisión y autorización del
+commit. R-01/R-04 de B6 continúan pendientes independientes.
+
 Microservicio Python 3.12/FastAPI con repositorio PostgreSQL 17/SQLAlchemy,
 transacciones y registro público conforme a `docs/api/identity-openapi.yaml`:
 
@@ -67,7 +97,8 @@ No se permiten query overrides ni configuración PG* heredada. La conexión es l
 importar/arrancar o consultar health no crea Engine ni ejecuta migraciones/DDL.
 Sin URL, el registro válido falla con el 500 técnico sanitizado ya existente.
 
-La cuenta de aplicación debe disponer solo de SELECT/INSERT propios en identity,
+La cuenta de aplicación debe disponer de SELECT/INSERT propios en identity y,
+desde B7, DELETE exclusivamente en identity.user_roles,
 sin acceso de negocio a events/sales ni permisos administrativos. Provisionar tablas
 mediante Alembic antes de usar el endpoint; la aplicación no ejecuta create_all ni
 migraciones. Las fábricas/acreditadores de integración B3 siguen bloqueados.

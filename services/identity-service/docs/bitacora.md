@@ -1,5 +1,116 @@
 # Bitácora local — Identity Service
 
+## 2026-12-08 — B7 validado, cierre de tareas y revisión previa al commit
+
+El usuario aportó la tercera integración real satisfactoria con PostgreSQL **17**
+en Docker Desktop, imagen Identity
+`sha256:690dff4d0f9923d7899e8c605cb0745830afca9ea357800ffeb006cb48539b10`
+y proyecto descartable `identity-b6-187aefdfc1e9476b9bfba0b1a660bd14`.
+Resultado: **20 passed in 34.96s**, cero pruebas fallidas y cero errores. Prepare,
+PostgreSQL e Identity saludables; setup finalizó correctamente. Compose informó
+eliminación de cinco contenedores, cuatro volúmenes y la red aislada. No se observan
+errores en el resultado compartido; la evidencia procede del usuario, sin Docker
+desde OpenCode ni inspecciones independientes de esos recursos.
+
+Se cierran 5.1 (bootstrap), 8.1 (PostgreSQL/HTTP y concurrencia) y 10.2 (ejecución
+operativa y cleanup): **14/14 tareas completas**. Las **1117 pruebas offline**
+(410,03 s, una advertencia histórica Starlette/httpx) son evidencia distinta de
+los **20 casos reales** (diez baseline adaptado y diez B7). Las dos corridas
+fallidas se conservan como historial, no como estado final. R-01 y R-04 de B6
+permanecen pendientes independientes.
+
+Esta pasada solo actualiza documentación/evidencia. Revisión del diff completo,
+incluidos archivos nuevos, y propuesta de commit único en `b7-precommit-review.md`.
+Controles de cierre correctos: OpenSpec strict y git diff --check; cuatro
+operaciones/seis esquemas previos y seguridad equivalentes. Inventario verificado:
+41 archivos previstos (18 modificados, 23 nuevos), rama feature/identity-service,
+HEAD cefde945 y staging vacío. Se conserva la suite offline anterior sin repetirla
+por cambios exclusivamente documentales.
+Sin staging, COMMIT, PUSH, archivo o sincronización OpenSpec.
+
+## B7 — corrección aprobada de rowcount (histórico, antes de la tercera corrida)
+
+Segunda corrida informada por el usuario: PostgreSQL 17.12, **10 passed, 3 failed,
+7 errors**, cleanup correcto. La traza segura BOOTSTRAP_EXECUTION/PersistenceError
+sin SQLSTATE ubica el rechazo `rowcount != 1` en `_change_role():99`, después del
+retorno de execute. No se observó el valor exacto del contador en esa imagen.
+
+Se agrega `preserve_rowcount=True` a la sentencia, conservando la comprobación y
+`synchronize_session=False`; mínimo SQLAlchemy >=2.0.28. Dieciséis regresiones con
+SQLAlchemy real/SQLite en memoria y cursor de cierre sintético prueban el control
+sin preservación, INSERT/DELETE, contadores inválidos, rollback y bootstrap/no-op.
+No representan evidencia PostgreSQL, ACL ni concurrencia real.
+
+Validación completa: **1117 passed**, una advertencia histórica Starlette/httpx,
+410,03 s; Ruff check/formato (100 archivos), pip check y OpenSpec strict correctos.
+OpenAPI tipado, 51 refs resueltas, respuestas/security administrativas equivalentes
+y contratos previos intactos. Falta nueva integración con imagen reconstruida y
+RUN_ID nuevo; 5.1/8.1/10.2 siguen abiertas. Ver b7-integration-diagnostics.md.
+
+## B7 — primera integración real fallida y diagnóstico seguro
+
+El usuario informó 20 recopilados, 11 passed, 2 failed y 7 errors con PostgreSQL
+17.12, setup/health correctos y limpieza satisfactoria. Los diez heredados B6
+aprobaron. No aportó traceback, RUN_ID ni ID de la imagen identity-b6:local de esa
+corrida; no se inventan. Los siete errores corresponden a consumidores de la
+fixture administrator, sin demostrar fallos independientes de cada operación.
+
+Se revisaron generación/rol/URL/SecretStr/DCL, READ COMMITTED, advisory lock, UoW,
+bootstrap y dependencias. No hay evidencia suficiente para modificar ACL o reglas
+por ensayo. Confirmado por código/regresión: el negativo de cuenta aplicación
+aceptaba cualquier INTERNAL_ERROR, incluso CLI totalmente rota. Ahora exige
+bootstrap positivo y rechazo por permisos de users. La salida de hijo se proyecta
+por vocabularios cerrados y sus etapas llegan a la aserción, sin stderr crudo.
+
+Se instrumentan etapas de conexión/aislamiento/bloqueo/política, checks fallidos
+con estados tipados, SQLSTATE y ubicaciones internas. La CLI mantiene stdout y
+exit codes; los detalles sanitizados van a stderr, también ante 500 del API B7.
+El plugin opt-in conserva FAILED/ERROR/exit status y separa setup/call/teardown,
+sin mensajes, SQL, locales o capturas sensibles. No cambia el comando normal de
+Compose ni los GRANT, modelos, migraciones, JWT o reglas de roles. R-01/R-04 siguen
+separados. La causa funcional sigue abierta hasta recibir metadatos reales.
+
+Las regresiones sintéticas probaron 152 casos focalizados; no son integración
+PostgreSQL. La suite final terminó con **1101 passed**, sin fallos ni skips, una
+advertencia histórica Starlette/httpx, 416,16 s. Ruff correcto, 99 archivos
+conformes, pip check sin dependencias rotas, OpenSpec strict, OpenAPI tipado,
+ocho ejemplos y compatibilidad previa correctos. Colección con plugin: 20 casos,
+sin ejecución real. El YAML del override solo cambia argv tests; no hay pwsh para
+validar sintaxis PowerShell y no se ejecutó Compose. 5.1 se reabre y 8.1/10.2
+siguen pendientes. Sin acceso Docker, staging,
+COMMIT o PUSH; procedimiento para el usuario en b7-integration-diagnostics.md.
+
+---
+
+## BUILD funcional B7 — implementación y preparación de validación
+
+El responsable aprobó contrato y BUILD integral sobre cefde945 en
+feature/identity-service. Al iniciar solo existían el YAML Identity modificado y
+los cinco archivos del change identity-admin-role-management. Se leyeron completos;
+se preservan proposal/design/spec y las operaciones/esquemas previos.
+
+Implementados: casos de uso/rutas de roles, doble ADMIN y precedencia, aislamiento
+READ COMMITTED y bloqueo transaccional (71401, 7), CLI con credencial independiente,
+auditoría sanitizada postcommit y resultado UNKNOWN. TokenService, modelos y
+migraciones históricas permanecen intactos. DELETE de user_roles se prepara en la
+fixture y se sustituye su negativo B6 por positivo; no se aplica GRANT fuera de
+esta preparación. Sin cambios Event/Sales, Compose raíz o change compartido.
+
+La batería PostgreSQL/HTTP/CLI/concurrencia se prepara para Docker Desktop sin
+ejecutarla aquí. `docs/b7-administration.md` contiene trazabilidad de los 11
+requisitos/42 escenarios, instrucciones y límites. Los resultados offline nuevos
+quedaron en **1083 passed** finales, sin fallos ni skips, una advertencia Starlette/httpx,
+234,44 s. La pasada intermedia tuvo 1078, seguida por cinco regresiones de lectura
+ajena de la cuenta bootstrap y una repetición completa. Ruff check correcto,
+94 archivos conformes, pip check sin dependencias
+rotas, sintaxis Bash correcta y 20 casos reales recopilados sin ejecución. OpenSpec
+strict y comparación contractual pasaron: cuatro operaciones/seis esquemas previos
+intactos, tres operaciones implementadas equivalentes y 51 referencias resueltas.
+Las 949 offline y 10 reales B6 son históricos, no resultados de esta pasada.
+R-01/R-04 siguen pendientes fuera de B7. No se hizo staging/commit/push.
+
+---
+
 ## Consolidación documental B6 — aprobado con pendientes
 
 ### Base, autorización y procedencia

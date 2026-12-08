@@ -1,5 +1,19 @@
 # Desarrollo Identity — estado B6 e historial B4
 
+## B7 (vigente para el código)
+
+Administración de roles implementada sobre el contrato aprobado, con doble ADMIN,
+precedencia de errores, bloqueo asesor transaccional (71401, 7), bootstrap CLI
+independiente y auditoría JSON stdout. `b7-administration.md` describe arquitectura,
+credenciales, permisos y pruebas. La nueva batería PostgreSQL/HTTP está preparada
+en el mismo Compose descartable, sin ejecución Docker desde OpenCode.
+El permiso DELETE de user_roles y su positivo explícito sustituyen la expectativa
+B6 de denegación para esa tabla; se conservan los demás negativos. B7 completó su
+validación: **1117 pruebas offline** y, separadamente, **20 passed in 34.96s** reales
+en PostgreSQL 17/Docker Desktop, ejecutadas por el usuario. Ver
+`b7-precommit-review.md` para imagen, proyecto, cleanup y propuesta de commit.
+R-01/R-04 siguen pendientes independientes; la evidencia histórica B6 se conserva.
+
 ## Actualización B6 (vigente)
 
 El procedimiento actual está en `b6-integration.md`: Compose independiente,

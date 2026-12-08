@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
@@ -78,6 +78,43 @@ class SQLAlchemyUserRepository:
         if not isinstance(user_id, UUID):
             raise ValueError("User id must be a UUID")
         return self._get(UserModel.id == user_id)
+
+    def assign_role(self, user_id: UUID, role: Role) -> None:
+        self._change_role(
+            insert(UserRoleModel).values(user_id=user_id, role=role.value)
+        )
+
+    def revoke_role(self, user_id: UUID, role: Role) -> None:
+        self._change_role(
+            delete(UserRoleModel)
+            .where(UserRoleModel.user_id == user_id, UserRoleModel.role == role.value)
+            .execution_options(synchronize_session=False)
+        )
+
+    def _change_role(self, statement):
+        self._require_active()
+        try:
+            result = self._session.execute(
+                statement.execution_options(preserve_rowcount=True)
+            )
+            if result.rowcount != 1:
+                raise PersistenceError()
+        except SQLAlchemyError:
+            raise PersistenceError() from None
+
+    def count_admins(self) -> int:
+        self._require_active()
+        try:
+            count = self._session.execute(
+                select(func.count())
+                .select_from(UserRoleModel)
+                .where(UserRoleModel.role == Role.ADMIN.value)
+            ).scalar_one()
+            if type(count) is not int or count < 0:
+                raise PersistenceError()
+            return count
+        except SQLAlchemyError:
+            raise PersistenceError() from None
 
     def get_by_email(self, email: str) -> User | None:
         return self._get(UserModel.email == normalize_and_validate_email(email))

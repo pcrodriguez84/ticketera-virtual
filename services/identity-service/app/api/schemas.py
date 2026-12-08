@@ -70,3 +70,21 @@ class PublicJWK(BaseModel):
 
 class Jwks(BaseModel):
     keys: list[PublicJWK]
+
+
+class UserRoles(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    userId: UUID
+    roles: tuple[Role, ...] = Field(
+        min_length=1,
+        json_schema_extra={"uniqueItems": True},
+        description="Orden lexicográfico ADMIN, CUSTOMER, EVENT_OWNER.",
+    )
+
+    @field_validator("roles")
+    @classmethod
+    def canonical_roles(cls, value):
+        if len(value) != len(set(value)) or value != tuple(sorted(value)):
+            raise ValueError("Invalid role list")
+        return value

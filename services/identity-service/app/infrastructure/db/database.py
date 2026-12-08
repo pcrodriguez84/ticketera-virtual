@@ -51,6 +51,7 @@ class Database:
                 max_overflow=0,
                 connect_args={"connect_timeout": 5},
                 logging_name="identity_app",
+                isolation_level="READ COMMITTED",
             )
             sessions = sessionmaker(
                 bind=engine, expire_on_commit=False, autoflush=False

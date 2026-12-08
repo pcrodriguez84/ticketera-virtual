@@ -117,6 +117,7 @@ services:
       - integration/persistence_cases.py
       - integration/authentication_cases.py
       - integration/functional_cases.py
+      - integration/administration_cases.py
     volumes:
       - application:/run/identity-application:ro
       - testing:/run/identity-testing:ro

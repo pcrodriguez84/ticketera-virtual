@@ -314,6 +314,16 @@ def test_prepare_creates_only_ephemeral_keys_and_distinct_accounts(
     admin = json.loads((runtime.ADMIN / "credentials.json").read_text())
     application = json.loads((runtime.APPLICATION / "credentials.json").read_text())
     testing = json.loads((runtime.TESTING / "credentials.json").read_text())
+    bootstrap = json.loads((runtime.TESTING / "bootstrap.json").read_text())
+    assert bootstrap["username"] == f"identity_bootstrap_{RUN_ID}"
+    assert bootstrap["username"] not in (application["username"], testing["username"])
+    assert bootstrap["password"] not in {
+        admin["password"],
+        admin["migrator_password"],
+        admin["marker"],
+        application["password"],
+        testing["password"],
+    }
     assert (
         len(
             {
@@ -523,8 +533,16 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
     app = dict(run_id=RUN_ID, username=f"identity_app_{RUN_ID}", password="p" * 40)
     test = dict(run_id=RUN_ID, username=f"identity_test_{RUN_ID}", password="t" * 40)
     documents = {runtime.ADMIN: admin, runtime.APPLICATION: app, runtime.TESTING: test}
-    monkeypatch.setattr(runtime, "document", lambda path: documents[path.parent])
+    bootstrap = dict(
+        run_id=RUN_ID, username=f"identity_bootstrap_{RUN_ID}", password="b" * 40
+    )
+
+    def load_document(path):
+        return bootstrap if path.name == "bootstrap.json" else documents[path.parent]
+
+    monkeypatch.setattr(runtime, "document", load_document)
     events = []
+    statements = []
 
     class Connection:
         def __init__(self, options):
@@ -551,6 +569,7 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
                 row = ("none", "0", "0", "panic", "terse", "-1", "-1", "0")
             else:
                 events.append("sql")
+                statements.append(statement.as_string())
                 row = ()
             return SimpleNamespace(fetchone=lambda: row)
 
@@ -608,6 +627,16 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
             runtime.MigrationOperation.UPGRADE,
         ]
         assert events.index("privileges") < events.index("ready")
+        assert (
+            f'GRANT DELETE ON identity.user_roles TO "{app["username"]}"' in statements
+        )
+        assert (
+            f'GRANT SELECT ON identity.users TO "{bootstrap["username"]}"' in statements
+        )
+        assert (
+            f'GRANT SELECT, INSERT ON identity.user_roles TO "{bootstrap["username"]}"'
+            in statements
+        )
 
 
 @pytest.mark.parametrize(

@@ -87,13 +87,17 @@ def test_application_sql_permissions_and_decoy_isolation(persistence_runtime):
                 ).scalar_one()
                 == "CUSTOMER"
             )
+            # B7 deliberately permits DELETE only on role assignments.
+            removed = conn.execute(
+                sa.delete(UserRoleModel).where(UserRoleModel.user_id == user_id)
+            )
+            assert removed.rowcount == 1
             conn.rollback()
 
         denied = [
             "UPDATE identity.users SET display_name = display_name WHERE false",
             "DELETE FROM identity.users WHERE false",
             "UPDATE identity.user_roles SET role = role WHERE false",
-            "DELETE FROM identity.user_roles WHERE false",
             "TRUNCATE identity.users, identity.user_roles",
             "CREATE TABLE identity.b6_forbidden (id integer)",
         ]
