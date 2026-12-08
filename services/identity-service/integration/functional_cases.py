@@ -1,6 +1,9 @@
 """Real TCP HTTP to Uvicorn and real PostgreSQL. No dependency overrides."""
 
+import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -24,6 +27,42 @@ from integration.compose_runtime import (
 from integration.persistence_cases import persistence_runtime as persistence_runtime
 
 BASE = "http://identity:8001"
+
+
+@contextmanager
+def _checked_cleanup(dispose, verify):
+    """Preserve the primary failure; independently attempt both safe cleanups."""
+    primary = None
+    try:
+        yield
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        first = None
+        for stage, cleanup in (("DISPOSE", dispose), ("DECOY_VERIFY", verify)):
+            try:
+                cleanup()
+            except BaseException as error:
+                if first is None:
+                    first = error
+                # Fixed metadata only, including when formatting/output fails.
+                try:
+                    sys.stderr.write(
+                        json.dumps(
+                            {
+                                "code": "R04_CLEANUP_FAILURE",
+                                "stage": stage,
+                                "primary_failed": primary is not None,
+                            }
+                        )
+                        + "\n"
+                    )
+                    sys.stderr.flush()
+                except BaseException:
+                    pass
+        if primary is None and first is not None:
+            raise first
 
 
 def decoy_snapshot(session):
@@ -57,7 +96,13 @@ def test_application_sql_permissions_and_decoy_isolation(persistence_runtime):
         before = decoy_snapshot(observer)
     app_engine = engine(document(APPLICATION / "credentials.json"))
     user_id = uuid4()
-    try:
+
+    def verify():
+        with persistence_runtime.session_factory() as observer:
+            if decoy_snapshot(observer) != before:
+                raise AssertionError("Disposable decoy state changed")
+
+    with _checked_cleanup(app_engine.dispose, verify):
         # Prove allowed INSERT/SELECT with the actual application account, not
         # the more privileged observer. Roll back synthetic data on completion.
         with app_engine.connect() as conn, conn.begin():
@@ -123,10 +168,6 @@ def test_application_sql_permissions_and_decoy_isolation(persistence_runtime):
                     assert error.value.orig.sqlstate == "42501"
                 finally:
                     transaction.rollback()
-    finally:
-        app_engine.dispose()
-        with persistence_runtime.session_factory() as observer:
-            assert decoy_snapshot(observer) == before
 
 
 @pytest.fixture

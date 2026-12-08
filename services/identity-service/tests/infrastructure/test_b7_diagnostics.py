@@ -224,7 +224,7 @@ def test_pytest_plugin_keeps_failures_and_fixture_errors_without_secrets(tmp_pat
     # Synthetic child tests deliberately leak into captures, messages and IDs.
     source = tmp_path / "test_safe.py"
     source.write_text(
-        "import pytest, warnings\n"
+        "import pytest, warnings, json, sys\n"
         f"SECRET = {SECRET!r}\n"
         "@pytest.fixture\n"
         "def broken():\n"
@@ -234,6 +234,11 @@ def test_pytest_plugin_keeps_failures_and_fixture_errors_without_secrets(tmp_pat
         "@pytest.mark.parametrize('value', [SECRET], ids=[SECRET])\n"
         "def test_assertion(value):\n"
         "    print(value)\n"
+        "    sys.stderr.write(json.dumps({'code':'R04_CLEANUP_FAILURE', "
+        "'stage':'DISPOSE','primary_failed':True,'sql':SECRET})+'\\n')\n"
+        "    sys.stderr.write(json.dumps({'code':'R04_CLEANUP_FAILURE', "
+        "'stage':SECRET,'primary_failed':True})+'\\n')\n"
+        "    sys.stderr.write('['*1500+'0'+']'*1500+'\\n')\n"
         "    warnings.warn(value)\n"
         "    assert value == 'other'\n"
         "class DamagedError(Exception):\n"
@@ -280,3 +285,6 @@ def test_pytest_plugin_keeps_failures_and_fixture_errors_without_secrets(tmp_pat
     records = [json.loads(line) for line in lines]
     assert {r["when"] for r in records} == {"setup", "call"}
     assert all(r["case"] == "OTHER_TEST" for r in records)
+    assert [r["cleanup_failures"] for r in records if "cleanup_failures" in r] == [
+        [{"stage": "DISPOSE", "primary_failed": True}]
+    ]

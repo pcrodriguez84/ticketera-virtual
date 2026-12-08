@@ -1,5 +1,8 @@
 """Real PostgreSQL assertions, inert on import/collection; executed only via factory."""
 
+import json
+import sys
+
 from alembic.operations import ops
 from sqlalchemy import text
 
@@ -198,6 +201,21 @@ def _autogeneration_divergence(connection, settings, target):
     before = _state(connection)
     foreign = _catalog(connection, ("events", "sales"))
     detected = False
+
+    def restore():
+        with connection.begin():
+            connection.execute(
+                text(
+                    "ALTER TABLE identity.users ALTER COLUMN display_name SET NOT NULL"
+                )
+            )
+
+    def verify():
+        _migrate(connection, settings, target, MigrationOperation.CHECK)
+        _require(_state(connection) == before)
+        _require(_catalog(connection, ("events", "sales")) == foreign)
+
+    primary = None
     try:
         with connection.begin():
             connection.execute(
@@ -211,18 +229,35 @@ def _autogeneration_divergence(connection, settings, target):
             detected = _expected_nullable_difference(error)
             if not detected:
                 raise
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        # Even SQL/connection/attestation failures cannot become a successful diff.
-        # Always attempt restoration, then check the complete original state.
-        with connection.begin():
-            connection.execute(
-                text(
-                    "ALTER TABLE identity.users ALTER COLUMN display_name SET NOT NULL"
-                )
-            )
-        _migrate(connection, settings, target, MigrationOperation.CHECK)
-        _require(_state(connection) == before)
-        _require(_catalog(connection, ("events", "sales")) == foreign)
+        # Kept local: this module belongs to the closed B3 image allowlist and
+        # must not import the Compose/API harness or expand its dependencies.
+        first = None
+        for stage, cleanup in (("RESTORE", restore), ("STATE_VERIFY", verify)):
+            try:
+                cleanup()
+            except BaseException as error:
+                if first is None:
+                    first = error
+                try:
+                    sys.stderr.write(
+                        json.dumps(
+                            {
+                                "code": "R04_CLEANUP_FAILURE",
+                                "stage": stage,
+                                "primary_failed": primary is not None,
+                            }
+                        )
+                        + "\n"
+                    )
+                    sys.stderr.flush()
+                except BaseException:
+                    pass
+        if primary is None and first is not None:
+            raise first
     _require(detected)
 
 

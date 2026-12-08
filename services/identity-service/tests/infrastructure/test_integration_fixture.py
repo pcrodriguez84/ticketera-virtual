@@ -969,8 +969,7 @@ def test_controlled_divergence_restores_and_requires_specific_autogen_rejection(
     assert events[:3] == ["rebuild", "seed_commit", "check"]
     assert "diverge" in events and "restore" in events
     assert events.index("diverge") < events.index("restore")
-    if failure != "restore":
-        assert checks == [MigrationOperation.CHECK] * 3
+    assert checks == [MigrationOperation.CHECK] * 3
 
 
 def test_read_only_group_seeds_and_commits_before_snapshots(monkeypatch):

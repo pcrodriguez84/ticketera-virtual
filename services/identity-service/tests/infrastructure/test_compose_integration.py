@@ -523,7 +523,7 @@ def test_prepared_health_requires_completed_generation(monkeypatch, tmp_path):
     runtime.prepared()
 
 
-@pytest.mark.parametrize("fail_migration", [False, True])
+@pytest.mark.parametrize("fail_migration", [False, True, "security"])
 def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
     monkeypatch, fail_migration
 ):
@@ -593,10 +593,19 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
         events.append(operation)
         assert target.run_id == RUN_ID
         assert target.database == f"identity_b6_test_{RUN_ID}"
-        if fail_migration:
+        if fail_migration is True:
             raise RuntimeError("synthetic migration failure")
 
     monkeypatch.setattr(runtime, "run_migration", migration)
+
+    def security(*args):
+        events.append("security")
+        assert "ready" not in events and "privileges" not in events
+        assert not any("CREATE ROLE" in s and "identity_app_" in s for s in statements)
+        if fail_migration == "security":
+            raise runtime.SecurityCheckError("table_insert", "RESTORE")
+
+    monkeypatch.setattr(runtime, "run_security_checks", security)
     monkeypatch.setattr(runtime, "catalog_snapshot", lambda conn: ("stable",))
     monkeypatch.setattr(
         runtime, "validate_identity_storage", lambda conn: {"catalog_checked": True}
@@ -611,7 +620,12 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
         lambda conn: events.append("privileges"),
     )
     monkeypatch.setattr(runtime, "write_new", lambda *args: events.append("ready"))
-    if fail_migration:
+    if fail_migration == "security":
+        with pytest.raises(runtime.SecurityCheckError):
+            runtime.setup()
+        assert "ready" not in events and "privileges" not in events
+        assert events[-1] == "dispose"
+    elif fail_migration:
         with pytest.raises(RuntimeError, match="synthetic migration failure"):
             runtime.setup()
         assert "ready" not in events
@@ -627,6 +641,7 @@ def test_setup_uses_shared_sql_then_coordinator_and_marks_ready_last(
             runtime.MigrationOperation.UPGRADE,
         ]
         assert events.index("privileges") < events.index("ready")
+        assert events.index("catalog") > events.index("security")
         assert (
             f'GRANT DELETE ON identity.user_roles TO "{app["username"]}"' in statements
         )

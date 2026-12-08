@@ -1,6 +1,70 @@
 # B6 — Integración operativa y consolidación de evidencias
 
-## Estado vigente — aprobado con pendientes
+## Cierre vigente de R-01/R-04 — segunda integración real satisfactoria
+
+El usuario aprobó formalizar el cierre de ambos pendientes sobre el BUILD
+correctivo basado en 9358598. **R-01 y R-04 quedan cerrados dentro del alcance
+acordado**, conservando los registros históricos siguientes.
+
+| Evidencia aportada por el usuario | Resultado |
+| --- | --- |
+| Entorno | PostgreSQL 17 y Docker Desktop |
+| Proyecto descartable | `identity-b6-393928a59df34f1390a7e77ad15da11f` |
+| RUN_ID | `393928a59df34f1390a7e77ad15da11f` |
+| Imagen Identity | `sha256:fd4b9b632a7adb31a5c99bf7b645311d0ab07f7f7eb2978b7e99391469c6f01e` |
+| Prepare / PostgreSQL / Identity | healthy |
+| Setup | Completado satisfactoriamente |
+| R-01 | 24/24 R01_CASE_PASSED; R01_SECURITY_PASSED |
+| Controles adicionales de setup | Cuatro positivos iniciales, 24 restauraciones y comprobación final satisfactorios |
+| PostgreSQL/HTTP | **20 passed in 24.68s**, tests exit code 0 |
+| Cleanup | Cinco contenedores, cuatro volúmenes y red aislada eliminados satisfactoriamente |
+
+**1219 passed offline** y **118 passed focalizadas** son los resultados aprobados
+del BUILD correctivo, con Ruff, formato, pip check y OpenSpec strict correctos;
+no se ejecutaron otra vez durante este cierre documental. Los **24 negativos de
+setup no son tests pytest** ni forman parte de los veinte casos PostgreSQL/HTTP.
+
+R-01 se cierra por la ejecución real de la matriz aprobada y sus controles de
+rechazo/restauración. R-04 se cierra por las regresiones offline de fallos dobles
+(identidad/tipo del principal, limpieza independiente y diagnóstico sanitizado)
+más el flujo normal real de permisos/comparación de señuelos satisfactorio. No se
+indujeron ni se afirman fallos dobles espontáneos en PostgreSQL; tampoco se declara
+ejecutada toda la matriz histórica B3. PROVENANCE_UNAVAILABLE y CLEANUP_FAILED no
+se modifican ni se presentan como pendientes adicionales resueltos.
+
+La primera ejecución R-01/R-04 falló con baseline/BASELINE; se conservan imagen,
+proyecto, análisis y corrección de ACL en **b6-coordinator-review.md**. La segunda
+corrida valida el BUILD corregido, no demuestra retrospectivamente cuál fue la
+primera instrucción fallida. OpenCode no ejecutó ni inspeccionó Docker/PostgreSQL:
+la evidencia operativa y cleanup fueron aportados por el usuario.
+
+Este cierre no amplía contratos JWT/OpenAPI ni garantías de consumidores, no
+modifica código y no sincroniza/archiva B7. Commit 1 pendiente de revisión y
+autorización; el archivado B7 sigue separado. El estado de cierre anterior
+prevalece sobre referencias históricas a R-01/R-04 abiertos.
+
+## BUILD posterior R-01/R-04 — preparación previa al cierre (histórico)
+
+Sobre el commit B7 publicado 9358598 se implementaron 24 negativos específicos del
+coordinador dentro de setup, controles positivos de los cuatro dispatches y
+restauración por caso, antes de aprovisionar aplicación/testing. También se corrigió
+el fallo doble de finally en la comparación de señuelos y, confirmado el mismo
+patrón, en la restauración de autogeneración. No cambia la prioridad CLEANUP_FAILED
+del runtime B3, sus guardas de procedencia, el coordinador productivo ni las
+migraciones históricas. Ver **b6-coordinator-review.md** para matriz y ejecución.
+
+Validación nueva: **1170 passed offline**, una advertencia histórica Starlette/httpx,
+301,31 s; Ruff check/formato (105 archivos) y pip check correctos. OpenSpec B7 strict
+correcto; se conserva 14/14 sin sync/archive. Los 10 casos B6 y 20 casos B7 reales
+de las secciones siguientes son antecedentes, no ejecución del nuevo BUILD.
+**R-01 y R-04 permanecen abiertos** hasta obtener evidencia suficiente de la nueva
+corrida descartable del usuario. No se ejecutó Docker/PostgreSQL desde OpenCode.
+
+## Baseline B6 original — aprobado con pendientes (histórico)
+
+Desde aquí se conserva el registro original B6: expresiones como "vigente" o
+"permanece abierto" describen aquella etapa. El cierre posterior está arriba y
+no altera los diez resultados reales, permisos o límites históricos de B6.
 
 El baseline operativo de Identity Service B6 fue validado por el usuario mediante
 Docker Desktop. Se aprueba con pendientes: **no está completamente validada la

@@ -1,5 +1,31 @@
 # Desarrollo Identity — estado B6 e historial B4
 
+## R-01/R-04 posteriores a B7 — cerrados en el alcance aprobado
+
+La subfase setup del coordinador ejecuta 24 negativos explícitos, controles
+positivos y restauración, sin credenciales administrativas en API/tests. R-04
+preserva el error principal frente a errores secundarios sanitizados de finally.
+La imagen B3 conserva su allowlist y el contrato CLEANUP_FAILED. Se formaliza el
+cierre con **1219 passed offline**, 118 focalizadas y, por separado, segunda
+ejecución real aportada por el usuario: **24/24 negativos de setup**, cuatro
+positivos iniciales, 24 restauraciones/comprobación final y **20 passed in 24.68s**
+PostgreSQL/HTTP, tests exit 0. Setup correcto, servicios saludables y eliminación
+informada de cinco contenedores, cuatro volúmenes y la red aislada.
+
+Proyecto `identity-b6-393928a59df34f1390a7e77ad15da11f`, PostgreSQL 17/Docker Desktop;
+imagen, RUN_ID y trazabilidad en `b6-coordinator-review.md`. R-04 acredita errores
+dobles mediante regresiones offline y el flujo normal real satisfactorio, no una
+inyección de fallos dobles en el servidor. La matriz histórica B3 completa no se
+declara ejecutada. Se conserva la primera corrida fallida y no se atribuye por
+certeza su causa exacta a partir del resultado posterior.
+
+Esta fase solo actualiza documentos: no se repiten las validaciones del código ni
+se ejecuta Docker desde OpenCode. Commit 1 pendiente de revisión/autorización.
+No se modificaron contratos B7 ni se sincronizó/archivó su change; la fase B7 de
+consolidación y archivo continúa separada.
+El resumen B7 siguiente se conserva como registro de su cierre original; sus
+referencias a R-01/R-04 pendientes no sustituyen el cierre posterior de arriba.
+
 ## B7 (vigente para el código)
 
 Administración de roles implementada sobre el contrato aprobado, con doble ADMIN,
@@ -14,7 +40,10 @@ en PostgreSQL 17/Docker Desktop, ejecutadas por el usuario. Ver
 `b7-precommit-review.md` para imagen, proyecto, cleanup y propuesta de commit.
 R-01/R-04 siguen pendientes independientes; la evidencia histórica B6 se conserva.
 
-## Actualización B6 (vigente)
+## Actualización B6 original (histórico)
+
+Este apartado conserva el baseline anterior al cierre R-01/R-04; no sustituye el
+estado actual del comienzo ni amplía retrospectivamente lo acreditado entonces.
 
 El procedimiento actual está en `b6-integration.md`: Compose independiente,
 inspección local pequeña, bootstrap SQL compartido y coordinador Alembic existente.

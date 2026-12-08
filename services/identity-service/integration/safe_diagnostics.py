@@ -36,6 +36,34 @@ CASES = frozenset(
 SCENARIOS = frozenset({"duplicate", "last-role", "cross", "self"})
 
 
+def _cleanup_failures(stderr):
+    """Keep only our bounded R-04 metadata before discarding raw captures."""
+    records = []
+    for line in stderr.splitlines():
+        if len(line) > 4096:
+            continue
+        try:
+            value = json.loads(line)
+        except (ValueError, TypeError, RecursionError):
+            continue
+        if (
+            type(value) is dict
+            and value.get("code") == "R04_CLEANUP_FAILURE"
+            and value.get("stage")
+            in ("DISPOSE", "DECOY_VERIFY", "RESTORE", "STATE_VERIFY")
+            and type(value.get("primary_failed")) is bool
+        ):
+            records.append(
+                {
+                    "stage": value["stage"],
+                    "primary_failed": value["primary_failed"],
+                }
+            )
+            if len(records) == 4:
+                break
+    return records
+
+
 def pytest_configure(config):
     config.stash[RECORDS] = []
 
@@ -74,6 +102,9 @@ def pytest_runtest_makereport(item, call):
         else "unknown",
         "failure": failure,
     }
+    cleanup = _cleanup_failures(report.capstderr)
+    if cleanup:
+        entry["cleanup_failures"] = cleanup
     item.config.stash[RECORDS].append(entry)
     # Raw pytest assertion representations and captured sections can contain
     # credentials/tokens. Keep FAILED/ERROR and exit status, replace rendering.

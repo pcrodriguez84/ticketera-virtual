@@ -39,6 +39,10 @@ from app.infrastructure.db.migration_online import (
     run_migration,
 )
 from integration.contracts import MigratorSecrets
+from integration.coordinator_security_checks import (
+    SecurityCheckError,
+    run_security_checks,
+)
 from integration.fixture import AdminPhase, build_compose_bootstrap_plan
 
 ADMIN = Path("/run/identity-admin")
@@ -328,8 +332,13 @@ def setup():
                     raise RuntimeError(
                         "Migration inspection/repeat changed the catalog"
                     )
+        # Administrator and migrator material never leaves setup. Run before
+        # application/testing grants or API startup, on the inspected tmpfs DB.
+        with psycopg.connect(**options, dbname=plan.database) as admin_connection:
+            run_security_checks(admin_connection, migration_engine, settings, target)
         with migration_engine.connect() as conn:
             validate_catalog(conn)
+            validate_identity_storage(conn)
     finally:
         migration_engine.dispose()
     with psycopg.connect(**options, dbname=plan.database) as conn:
@@ -649,6 +658,8 @@ def main():
             raise ValueError()
         commands[sys.argv[1]]()
     except Exception as error:
+        if type(error) is SecurityCheckError:
+            print(json.dumps(error.diagnostic()), file=sys.stderr)
         if type(error) is OnlineMigrationError:
             print(json.dumps(error.safe_diagnostic()), file=sys.stderr)
         command = (

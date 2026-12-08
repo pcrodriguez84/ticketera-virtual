@@ -1,5 +1,143 @@
 # Bitácora local — Identity Service
 
+## 2026-12-08 — BUILD A: cierre documental R-01/R-04 autorizado
+
+El usuario aprobó formalizar el cierre utilizando la segunda integración real
+R-01/R-04, ejecutada por él en PostgreSQL 17/Docker Desktop. Proyecto descartable:
+`identity-b6-393928a59df34f1390a7e77ad15da11f`; RUN_ID:
+`393928a59df34f1390a7e77ad15da11f`; imagen Identity:
+`sha256:fd4b9b632a7adb31a5c99bf7b645311d0ab07f7f7eb2978b7e99391469c6f01e`.
+Prepare, PostgreSQL e Identity saludables; setup completado satisfactoriamente.
+Se informaron 24/24 R01_CASE_PASSED y R01_SECURITY_PASSED con 24 negativos, cuatro
+positivos iniciales, 24 restauraciones y comprobación final. PostgreSQL/HTTP:
+**20 passed in 24.68s**, tests exit code 0. Cleanup completo informado: cinco
+contenedores, cuatro volúmenes y la red aislada eliminados satisfactoriamente.
+No se inventa fecha/hora de ejecución ni versión menor; la fecha del título es
+la del registro documental. OpenCode no ejecutó ni inspeccionó esos recursos.
+
+**R-01 cerrado** por la matriz real aprobada y sus controles/restauraciones;
+**R-04 cerrado** por regresiones offline de errores dobles y ejecución real normal
+de permisos/verificación de señuelos. No se afirman fallos dobles espontáneos o
+inyectados en PostgreSQL ni ejecución exhaustiva de la matriz B3. Se mantienen
+PROVENANCE_UNAVAILABLE, CLEANUP_FAILED y las fronteras de credenciales existentes.
+
+Los **1219 passed offline**, **118 passed focalizadas** y Ruff/formato/pip/OpenSpec
+correctos corresponden al BUILD correctivo ya validado; no se repiten ni se
+presentan como resultados nuevos de esta edición. Se distinguen de las **24
+verificaciones de setup** (no pytest) y los **20 tests PostgreSQL/HTTP**. Los
+resultados B6/B7 anteriores siguen históricos y no se suman al nuevo total.
+
+La primera corrida fallida baseline/BASELINE, su imagen/proyecto, la corrección
+de aclexplode y las subetapas cerradas se conservan debajo y en
+b6-coordinator-review.md. El éxito posterior acredita el BUILD corregido, no
+demuestra retrospectivamente el punto exacto del primer fallo. El cierre limita
+la cobertura a lo probado; no amplía auditoría stdout, revocación de JWT ni
+garantías frente a operadores SQL fuera del protocolo.
+
+Fase exclusivamente documental sobre README, b6-integration.md,
+b6-coordinator-review.md, esta bitácora y development.md. Se conserva el BUILD
+previo; no se cambia código/pruebas ni documentación B7 del segundo commit.
+Inventario candidato del commit 1: 15 archivos Identity, 11 modificados y 4 nuevos.
+Mensaje propuesto: `fix(identity): cerrar pendientes R-01 y R-04 de B6`.
+Sin staging, COMMIT, PUSH ni sync/archive. B7 permanece activo con 14/14 tareas;
+su archivo y el segundo commit requieren una fase separada autorizada.
+Controles de BUILD A: solo cambiaron los cinco documentos autorizados; el hash
+agregado de los otros 241 archivos versionados/sin seguimiento es idéntico al
+inicio. Inventario acumulado 15 (11 modificados/4 nuevos), HEAD 9358598 e índice
+vacío preservados. git diff --check correcto, incluidos nuevos; revisión de
+secretos sin candidatos. OpenSpec strict correcto y B7 sigue activo con 14/14.
+
+## 2026-12-08 — Corrección baseline R-01 autorizada; nueva evidencia real pendiente
+
+El usuario informó la primera ejecución real R-01/R-04 con PostgreSQL 17 y Docker
+Desktop, imagen
+`sha256:fe5ac1244b1b47726eab2979328d284af94e5ff2882f30419472b01c49ad4c62`
+y proyecto descartable `identity-b6-942ec0713714434d86e10e724d1b2be7`.
+Prepare/PostgreSQL saludables; setup exit 1; Identity no iniciado y pruebas
+PostgreSQL/HTTP no ejecutadas. Diagnóstico único aportado:
+`R01_SECURITY_FAILURE case=baseline stage=BASELINE`. Compose eliminó cinco
+contenedores, cuatro volúmenes y la red aislada. El código genérico no determina
+si falló primero el ciclo positivo, el snapshot, los auxiliares o los flags.
+
+Tras el PLAN, se autoriza sustituir solo el fallback inválido de ACL de columnas
+por `aclexplode(a.attacl)`. NULL produce cero filas mediante la función estricta;
+se conservan grants explícitos, orden, snapshot de relaciones y controles de
+privilegios. El literal vacío genérico usado antes no cumple la dimensión exigida
+por PostgreSQL 17. Es un defecto del harness identificado por análisis, no una
+reproducción del primer fallo de esa imagen ni un defecto demostrado del coordinador.
+
+Se agregan las 16 subetapas aprobadas (22 con las seis existentes), sin ampliar el
+JSON code/case/stage ni registrar errores crudos. Las operaciones positivas,
+consultas/serialización del snapshot y cuatro pasos de scaffold conservan su
+etapa precisa. El snapshot inicial identifica el caso; RESTORE sigue prevaleciendo
+cuando falla la restauración y se aborta. Las regresiones ejercitan _snapshot real
+con transporte simulado, sin sustituirlo globalmente por una constante, y verifican
+ACL ausentes/explícitas, SQL construido, fingerprint, rollback, etapas y secretos.
+
+Solo se actualizan coordinator_security_checks.py, su módulo de pruebas,
+b6-coordinator-review.md y esta bitácora. El filtro PowerShell acepta exactamente
+las etapas cerradas de Python; mantiene inspección previa y cleanup. R-04,
+migration_online.py, guardas/prioridades B3 y matriz de 24 negativos se preservan.
+Validación de esta corrección: **88 casos R-01** (49 nuevos respecto del BUILD
+previo), **118 passed** focalizadas R-01/R-04/imagen/plugin/autogeneración y
+**1219 passed** en suite completa, sin fallos/skips, una advertencia histórica
+Starlette/httpx, **280,35 s**. Ruff check/formato (105 archivos), pip check y
+OpenSpec B7 strict correctos. Se conserva JSON de tres campos y se verifica que
+el helper de clasificación no adjunta el contexto crudo lanzado por contextlib;
+las pruebas iniciales detectaron y permitieron corregir ese detalle local.
+R-01 no se declara resuelto y se requiere imagen reconstruida/RUN_ID nuevo. Sin Docker/PostgreSQL
+desde OpenCode, staging, COMMIT, PUSH ni sync/archive B7.
+Verificación final: git diff --check correcto, incluidos archivos nuevos; 24 casos
+y 22 etapas coinciden con las listas PowerShell, cuyo override YAML sigue limitado
+al comando tests. No se identificaron patrones de secretos en el contenido agregado.
+Los ocho hashes protegidos de R-04/plugin/setup/coordinador/conexiones B3 son iguales
+al inicio. Se preservan HEAD 9358598, índice vacío e inventario acumulado de 15
+archivos Identity (11 modificados y 4 nuevos), sin rutas adicionales en esta pasada.
+
+## 2026-12-08 — BUILD aprobado R-01/R-04; evidencia real pendiente
+
+Base publicada 9358598, rama feature/identity-service. Se implementa
+integration/coordinator_security_checks.py, llamado solo desde setup antes del
+aprovisionamiento de aplicación/testing/bootstrap. Son 24 negativos: 21 estados
+CURRENT y tres representantes UPGRADE/DOWNGRADE/CHECK. Se verifica cada efecto,
+código/check específico, no despacho, transacción terminada, snapshot/restauración
+y CURRENT positivo. Hay controles positivos reales preparados para las cuatro
+operaciones; solo se ejecutarán en Docker Desktop por el usuario. Una restauración
+fallida aborta setup sin ready ni arranque API. No se cambia migration_online.py ni
+la guarda PROVENANCE_UNAVAILABLE. No se comparten secretos admin con API/tests.
+
+R-04: finally conserva tipo/identidad del error principal, intenta limpiezas
+independientes y registra solo códigos/etapas/booleanos. Si solo falla limpieza,
+propaga el primer fallo. Confirmado el mismo patrón en autogeneración, se aplica
+una corrección local en test_migrations_postgres.py, sin cambiar CLEANUP_FAILED.
+
+Regresiones focalizadas preparatorias: 229 passed. Una primera suite completa
+detectó la importación indebida del harness Compose desde la imagen B3 cerrada
+(1 failed, 1169 passed); se retiró esa dependencia y se mantuvo el manejo pequeño
+local. Focalizadas finales R-01/R-04/imagen/plugin: **59 passed**. Suite completa definitiva:
+**1170 passed**, sin fallos/skips, una advertencia histórica Starlette/httpx,
+**301,31 s**. Son 52 regresiones nuevas en dos archivos más un escenario adicional
+de aborto del setup; se conserva la cobertura B7 previa.
+
+Ruff check/formato (105 archivos), pip check, OpenSpec B7 strict y git diff --check
+correctos. Procedimiento PowerShell con nuevo RUN_ID, imágenes reconstruidas,
+inspecciones antes de arrancar, resumen R01 separado de los veinte casos reales
+existentes y cleanup en b6-coordinator-review.md. No hay pwsh/parser local; revisión
+documental estática, sin afirmar ejecución PowerShell. No se ejecutaron Docker,
+PostgreSQL real, staging, COMMIT o PUSH. R-01/R-04 continúan abiertos hasta evidencia
+real suficiente; las 1117 offline/20 reales B7 son antecedentes separados. B7
+mantiene 14/14 tareas sin sync/archive. No se modifican otros microservicios.
+El plugin seguro proyecta hasta cuatro diagnósticos R-04 con etapas/booleanos antes
+de retirar capturas crudas. La prueba en subproceso confirma que no reenvía campos
+SQL/secretos ni etapas forjadas; JSON muy anidado no causa error interno. Tras ese
+ajuste se repitió la suite completa (1170 passed); la pasada previa también aprobó.
+Revisión final: 15 archivos dentro de Identity (11 modificados y 4 nuevos), HEAD
+9358598 e índice vacío; app productiva, runtime B3 de conexiones, allowlist Docker,
+Compose, modelos, migraciones y OpenSpec iguales a HEAD. Se recopilaron 20 casos
+reales con el plugin seguro sin ejecutarlos. Override documental válido y limitado
+a command de tests; sus 24 nombres R01 coinciden con Python. No se identificaron
+secretos reales en el contenido agregado revisado.
+
 ## 2026-12-08 — B7 validado, cierre de tareas y revisión previa al commit
 
 El usuario aportó la tercera integración real satisfactoria con PostgreSQL **17**

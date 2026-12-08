@@ -1,5 +1,30 @@
 # Identity Service — persistencia, registro y autenticación
 
+## B6 R-01/R-04 — cierre técnico y documental validado
+
+Setup incluye una subfase de **24 negativos del coordinador** con controles
+positivos, efecto administrativo verificado y restauración por caso, antes de
+aprovisionar aplicación/testing. La corrección R-04 preserva el error principal y
+registra fallos secundarios de limpieza sin secretos. **R-01 y R-04 quedan cerrados
+en el alcance aprobado**, con tres evidencias distintas:
+
+- **1219 passed offline**, 118 focalizadas; Ruff/formato/pip/OpenSpec correctos.
+- **24/24 negativos R-01 en setup**, cuatro positivos iniciales, 24 restauraciones
+  y comprobación final aprobados en la segunda corrida real del usuario.
+- **20 passed in 24.68s PostgreSQL/HTTP**, tests exit 0, setup correcto y
+  prepare/PostgreSQL/Identity saludables; cleanup completo informado por el usuario.
+
+R-04 combina regresiones offline de errores dobles con el flujo normal real
+satisfactorio: no se afirman fallos dobles espontáneos de PostgreSQL ni validación
+exhaustiva del runtime B3. Ver `docs/b6-coordinator-review.md` para imagen, RUN_ID,
+primera corrida fallida, corrección y límites. La evidencia real procede del
+usuario en Docker Desktop/PostgreSQL 17; OpenCode no ejecutó Docker/PostgreSQL.
+El procedimiento PowerShell se conserva para futuras reproducciones. El commit 1
+está pendiente de revisión/autorización; no se sincronizó ni archivó OpenSpec B7.
+El resumen B7 siguiente conserva el estado de su cierre original; sus referencias
+a R-01/R-04 pendientes son históricas y no prevalecen sobre este cierre posterior.
+La documentación y metadatos propios del segundo commit se actualizan en otra fase.
+
 ## B7 — administración implementada y validación completada
 
 GET /v1/admin/users/{userId}/roles y PUT/DELETE
@@ -11,7 +36,7 @@ Ver `docs/b7-administration.md` para permisos, cuenta CLI independiente, pruebas
 trazabilidad y procedimiento Docker Desktop preparado. No hay migraciones nuevas.
 La cuenta de aplicación ahora necesita DELETE solo en identity.user_roles;
 las cifras y la matriz B6 siguientes son antecedentes de su baseline anterior.
-Validación B7 offline actual: **1117 passed**, Ruff/formato/pip check correctos.
+Validación B7 offline al cierre de su commit: **1117 passed**, Ruff/formato/pip correctos.
 La tercera integración real, ejecutada por el usuario con PostgreSQL 17 en Docker
 Desktop, aprobó **20 passed in 34.96s**, sin fallos ni errores: diez casos del
 baseline adaptado y diez de administración/CLI/concurrencia B7. Prepare, PostgreSQL
