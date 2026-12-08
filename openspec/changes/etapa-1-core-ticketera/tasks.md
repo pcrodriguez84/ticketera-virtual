@@ -187,9 +187,9 @@ Etapa A implementada y aprobada por el responsable de Identity en `8ca46e9`: bas
 
 ### ID-G — Autenticación interna de microservicios (ADR-022)
 
-Propuesta documental P0 completada localmente; implementación P1+ **no autorizada**. Fuentes: ADR-022, `docs/contracts-etapa-1.md` §2.1/§3/§7, `docs/api/identity-openapi.yaml`, `specs/authentication/spec.md` ID-AUTH-11..14, `design.md` ID.9.
+P0 documentado en `1e83d0c`; P1 autorizada y verificada para emisión en Identity. Fuentes: ADR-022, `docs/contracts-etapa-1.md` §2.1/§3/§7, `docs/api/identity-openapi.yaml`, `specs/authentication/spec.md` ID-AUTH-11..14, `design.md` ID.9.
 
-#### P0 — Documentación y especificación (verificado localmente; sin commit)
+#### P0 — Documentación y especificación
 
 - [x] ID-G.1 Registrar ADR-022 con Alternativa B, alternativas, claims, TTL, caché, autorización por emisor, errores y consecuencias; marcar ratificación grupal pendiente.
 - [x] ID-G.2 Actualizar contratos con emisión interna, transporte, autorización por emisor y matriz de pruebas.
@@ -199,11 +199,11 @@ Propuesta documental P0 completada localmente; implementación P1+ **no autoriza
 
 #### P1+ — Implementación (requiere autorización explícita)
 
-- [ ] ID-G.6 Implementar `POST /internal/v1/auth/service-token` en Identity con validación de credenciales, claims internos y TTL acotado; no emitir `SERVICE` en login ni persistirlo en `user_roles`.
+- [x] ID-G.6 Implementar `POST /internal/v1/auth/service-token` en Identity con validación de credenciales, claims internos y TTL acotado; no emitir `SERVICE` en login ni persistirlo en `user_roles`.
 - [ ] ID-G.7 Implementar en Event y Sales el cliente de credenciales, caché en memoria, margen de renovación, single-flight, timeout, reintento único y fail-closed.
 - [ ] ID-G.8 Implementar autorización por `sub` emisor en los endpoints internos, reemplazando la confianza en un token estático y evitando permisos amplios por audiencia.
 - [ ] ID-G.9 Cubrir escenarios S37–S57: emisión válida, credenciales inválidas, configuración ausente, token de usuario en ruta interna, token interno en ruta de usuario, emisor no autorizado, expiración, Identity/JWKS caído y concurrencia de renovación.
 - [ ] ID-G.10 Aprovisionar credenciales por entorno (`SecretStr`), sin secretos versionados, y verificar HTTPS/TLS fuera del entorno local aislado.
 - [ ] ID-G.11 Registrar evidencia de pruebas/Ruff y solicitar revisión grupal; commit, push, PR o merge requieren autorización independiente.
 
-**Trazabilidad:** ver matriz ID.8 de design.md y ID.9.8. Las tareas ID-G.1–ID-G.5 corresponden a P0 documental verificado localmente; ID-G.6–ID-G.11 permanecen pendientes y no autorizadas. Decisiones de autenticación interna definen la operación propuesta en ADR-022, sujeta a ratificación grupal. Criterio de inicio B: revisión de especificación/modelo y autorización explícita; criterio de cierre B: aislamiento, normalización, roles válidos no vacíos, atomicidad, concurrencia, regresión A y Ruff verificados.
+**Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. ID-G.7/.8 siguen sin implementar. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.

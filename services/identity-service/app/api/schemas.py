@@ -58,6 +58,19 @@ class TokenResponse(BaseModel):
     expiresIn: int = Field(default=900, ge=1)
 
 
+class ServiceTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    client_id: str = Field(alias="clientId", min_length=1)
+    client_secret: SecretStr = Field(alias="clientSecret", min_length=1, repr=False)
+
+
+class ServiceTokenResponse(BaseModel):
+    accessToken: str
+    tokenType: Literal["Bearer"]
+    expiresIn: int = Field(ge=1, le=120)
+
+
 class PublicJWK(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kty: Literal["RSA"]

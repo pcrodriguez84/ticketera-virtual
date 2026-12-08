@@ -10,11 +10,17 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from app.core.config import validate_jwt_timing
+from app.core.config import (
+    MAX_INTERNAL_TOKEN_TTL,
+    validate_internal_token_ttl,
+    validate_jwt_timing,
+)
 from app.domain.user import Role
 
 ISSUER = "ticketera-identity"
 AUDIENCE = "ticketera-api"
+INTERNAL_AUDIENCE = "ticketera-internal"
+SERVICE_ROLE = "SERVICE"
 TTL = 900
 LEEWAY = 30
 PUBLIC_FIELDS = {"kty", "kid", "use", "alg", "n", "e"}
@@ -39,10 +45,13 @@ class TokenService:
         *,
         ttl_seconds: int = TTL,
         leeway_seconds: int = LEEWAY,
+        internal_ttl_seconds: int = MAX_INTERNAL_TOKEN_TTL,
     ):
         validate_jwt_timing(ttl_seconds, leeway_seconds)
+        validate_internal_token_ttl(internal_ttl_seconds)
         self._ttl_seconds = ttl_seconds
         self._leeway_seconds = leeway_seconds
+        self._internal_ttl_seconds = internal_ttl_seconds
         try:
             private = serialization.load_pem_private_key(private_pem, password=None)
             if not isinstance(private, rsa.RSAPrivateKey) or private.key_size < 2048:
@@ -102,6 +111,7 @@ class TokenService:
                 settings.jwt_active_kid,
                 ttl_seconds=settings.jwt_ttl_seconds,
                 leeway_seconds=settings.jwt_leeway_seconds,
+                internal_ttl_seconds=settings.internal_token_ttl_seconds,
             )
         except Exception:
             raise ValueError("Invalid JWT key configuration") from None
@@ -112,6 +122,28 @@ class TokenService:
     @property
     def ttl_seconds(self):
         return self._ttl_seconds
+
+    @property
+    def internal_ttl_seconds(self):
+        return self._internal_ttl_seconds
+
+    def issue_service(self, client_id):
+        if not isinstance(client_id, str) or not client_id.strip():
+            raise ValueError("Invalid service client id")
+        now = int(time())
+        return jwt.encode(
+            {
+                "iss": ISSUER,
+                "aud": INTERNAL_AUDIENCE,
+                "sub": client_id,
+                "roles": [SERVICE_ROLE],
+                "iat": now,
+                "exp": now + self._internal_ttl_seconds,
+            },
+            self._private,
+            algorithm="RS256",
+            headers={"kid": self._kid},
+        )
 
     def issue(self, user):
         now = int(time())

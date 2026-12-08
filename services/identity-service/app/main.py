@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.api.routes.authentication import router as authentication_router
 from app.api.routes.health import router
+from app.api.routes.internal_auth import router as internal_auth_router
 from app.api.routes.registration import router as registration_router
 from app.application.register import RegisterCustomer
 from app.core.config import Settings
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(router)
     application.include_router(registration_router)
     application.include_router(authentication_router)
+    application.include_router(internal_auth_router)
     return application
 
 

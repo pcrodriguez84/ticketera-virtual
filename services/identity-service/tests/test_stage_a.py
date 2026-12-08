@@ -69,6 +69,7 @@ def test_health_and_openapi():
             "/v1/auth/login",
             "/v1/users/me",
             "/.well-known/jwks.json",
+            "/internal/v1/auth/service-token",
         }
 
 

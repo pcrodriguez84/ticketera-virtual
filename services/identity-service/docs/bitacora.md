@@ -1,5 +1,14 @@
 # Bitácora local — Identity Service
 
+## 2026-12-08 — Cierre local P1: emisión interna (ID-G.6)
+
+En `integration/etapa-1`, sobre `1e83d0c`, se verificaron los dos hallazgos de revisión: se devolvía 403 antes de autenticar al cliente y el emisor admitía secretos iguales. Ahora un secreto incorrecto devuelve 401 incluso si el cliente está deshabilitado; solo el secreto correcto permite distinguir ese caso con 403. Si dos clientes comparten secreto, incluso con uno deshabilitado, no se inicializa el emisor interno: la ruta devuelve 503 sin token.
+
+- **ID-AUTH-11 (S37–S42):** emisión RS256 verificada con clave pública, `kid`, audiencia interna, sujeto del servicio, rol `SERVICE` y `expiresIn = exp - iat` entre 1 y 120 s. Se comprobaron 401/403/422/503, separación del bearer de usuario y ausencia de acceso a persistencia en el flujo de emisión.
+- **ID-AUTH-12 (S43–S45):** configuración externa con `SecretStr`, comparación de secreto con `compare_digest`, errores y logs sin el secreto, ejemplo sin valores utilizables y denegación ante configuración ausente, de ejemplo o duplicada.
+- **Validación:** en `/tmp/ticketera-baseline/venvs/identity-service`, `python -m pytest`: **928 aprobadas** (925 existentes + 3 regresiones), un aviso de deprecación Starlette/HTTPX. `ruff check .`, `ruff format --check .` (86 archivos) y `python -m pip check` conformes; SQLAlchemy 2.1.9 preservado.
+- **Pendiente:** revisión grupal de ADR-022, consumidores Event/Sales, aprovisionamiento y TLS. Sin migraciones ni commit de P1.
+
 ## 2026-11-26 — Retiro B3-B1b.4 y BUILD único B4: persistencia y registro
 
 ### Autorización y retiro verificado
