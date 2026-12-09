@@ -236,6 +236,12 @@ paths:
         '401': *id005
         '403': *id006
         '404': *id003
+        '503':
+          description: JWKS o configuración de validación no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:

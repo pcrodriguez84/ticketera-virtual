@@ -7,7 +7,7 @@
 
 ## 0. Preparación y contratos (bloqueante para implementación compartida)
 
-> **Seguimiento P4B-A (09/12/2026, `integration/etapa-1`) — CERRADO:** integración real exitosa en Ubuntu (tercer intento). Compose validado, aislamiento B6 inspeccionado, APIs y workers saludables, smoke funcional `PASS` completo. Se marcan 7.3–7.7 como completadas. ID-G.10/11 permanecen abiertas (revisión grupal pendiente). El consumidor RabbitMQ de Sales se planifica y registra en el bloque SALES-B posterior. Deuda no bloqueante: deprecación de Pika `BlockingConnection`. Evidencia y comandos: [runbook](../../../integration/etapa-1/README.md).
+> **Seguimiento P4B-A (09/12/2026, `integration/etapa-1`) — CERRADO:** integración real exitosa en Ubuntu (tercer intento). Compose validado, aislamiento B6 inspeccionado, APIs y workers saludables, smoke funcional `PASS` completo. Se marcan 7.3–7.7 como completadas. ID-G.10/11 permanecen abiertas (revisión grupal pendiente). El consumidor RabbitMQ de Sales fue posteriormente implementado y validado en Ubuntu en SALES-B, corrida `etapa1-097dc21845bab49433dea0dcc57a4aaf`. Deuda no bloqueante: deprecación de Pika `BlockingConnection`. Evidencia y comandos: [runbook](../../../integration/etapa-1/README.md).
 
 - [ ] 0.1 Comprobar que el repositorio está en `feature/event-service` y que no se sobrescriben cambios de terceros.
 - [ ] 0.2 Verificar la ubicación de los cinco contratos en `docs/` y las dos capacidades OpenSpec en `openspec/changes/etapa-1-core-ticketera/specs/`.
@@ -116,9 +116,7 @@
 
 ## Dependencias externas y criterios de avance
 
-- **Identity pendiente:** JWT firmados de prueba + JWKS simulado permiten probar Event; no equivalen a Identity integrado.
-- **Sales pendiente:** mock `InventoryReadiness` permite probar publicación; no equivale a ventas reales.
-- **RabbitMQ disponible:** puede comprobarse publicación con consumidor de prueba, aunque Sales todavía no consuma.
+- **Identity, Sales y RabbitMQ:** las dependencias simuladas fueron criterios históricos de Event. P4B-A y SALES-B superaron esas limitaciones para el flujo Etapa I mediante integración Ubuntu real; esta referencia no vuelve a abrir esa evidencia ni ratifica los contratos.
 - **Contratos pendientes de aprobación:** mantener la propuesta versionada y registrar los supuestos que cambien.
 
 **Definición de terminado para Event:** cumple el contrato público e interno, persiste en `events`, controla permisos, publica con outbox y tiene pruebas automatizadas. **Definición de terminado para la Etapa I completa:** requiere además integración real con Identity y Sales, compra sin sobreventa y evidencia conjunta del equipo.
@@ -273,3 +271,18 @@ No acredita aprovisionamiento, TLS de despliegue, revisión grupal ni integraci�
 **Incompatibilidad resuelta antes del éxito:** el `run.env` de una corrida del Bloque A no contenía `SALES_BROKER_PASSWORD`; Compose lo exigía incluso para `logs`/`down`. `run.sh` genera ahora un valor aleatorio efímero solo para esas acciones cuando falta, sin persistirlo ni usarlo para AMQP. La validación de arranque sigue siendo obligatoria y `prepare` crea la credencial real. La posterior secuencia `run down && run prepare && run validate && run up && run smoke` completó la integración exitosa registrada.
 
 **Pendientes:** regresión general del Bloque C; validación real específica de DLQ (el smoke no la ejercitó); revisión de interfaz web; ratificación grupal; deprecación de Pika `BlockingConnection`; contador volátil de reintentos y reprocesamiento manual de DLQ.
+
+---
+
+## Integración Etapa I — Bloque C1: cierre técnico y académico
+
+> Base `integration/etapa-1`, HEAD `6c02627`. C1 no repite las 71 pruebas de SALES-B ni la integración Docker A/B y no archiva el change.
+
+- [x] C1.1 Alinear S51 con respuestas 503 de los OpenAPI internos Event/Sales; conservar readiness `200 ready=false`; acotar S49 a rutas autenticadas y mantener disponibilidad pública. Documentar ADMIN sobre inventario ajeno como decisión pendiente sin modificar la política.
+- [x] C1.2 Incorporar `CONTRIBUTE.md` con feature branches, PR/revisión, Conventional Commits, pruebas, seguridad y SDD/OpenSpec.
+- [x] C1.3 Incorporar `.github/workflows/ci.yml` con Python 3.12, instalación de dependencias declaradas, Ruff y pytest para los tres servicios. No se afirma ejecución ni éxito de GitHub Actions.
+- [x] C1.4 Verificar logging HTTP existente en Identity/Sales y agregar en Event correlación, resultado, autenticación y duración sin credenciales. Ejecutar solo `tests/test_http_logging.py`: **3 passed**; Ruff de Python modificado conforme.
+- [x] C1.5 Revisar frontend y artefactos generados: prototipo estático HTML/CSS/JavaScript con Nginx y proxy a `demo-api`, reutilizable en C2 mediante adaptación contractual; `sales_service.egg-info` versionado y coherente con dependencias, sin limpieza general.
+- [x] C1.6 Actualizar decisiones/tareas y referencias actuales obsoletas; ejecutar únicamente OpenSpec estricto y `git diff --check` final. Mantener pendientes C2/C3, DLQ real, ratificación, Pika y límites de retry/DLQ.
+
+**Validación C1 real:** tres pruebas focalizadas de logging Event aprobadas y Ruff conforme sobre Python modificado; `openspec validate etapa-1-core-ticketera --strict` válido y `git diff --check` conforme. No se ejecutaron suites generales, Docker, smoke E2E ni GitHub Actions. El change permanece activo.

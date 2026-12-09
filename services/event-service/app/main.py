@@ -6,10 +6,12 @@ from fastapi import FastAPI
 from app.api.routes.events import router as events_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging, correlation_logging_middleware
 from app.infrastructure.auth.jwt import JWTVerifier
 from app.infrastructure.auth.service_token_provider import IdentityTokenProvider
 
 settings = get_settings()
+configure_logging(settings)
 
 
 @asynccontextmanager
@@ -31,5 +33,6 @@ app = FastAPI(
     ),
 )
 app.state.settings = settings
+app.middleware("http")(correlation_logging_middleware)
 register_exception_handlers(app)
 app.include_router(events_router)

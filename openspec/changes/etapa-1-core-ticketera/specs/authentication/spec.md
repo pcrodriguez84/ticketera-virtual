@@ -221,7 +221,7 @@ Identity SHALL comparar las credenciales de servicio sin exponerlas y sin regist
 - **THEN** la emisión falla cerrada con 503 o 401 según corresponda y nunca entrega un token válido
 
 ### Requirement: ID-AUTH-13 Validar tokens internos y autorizar por emisor
-Event y Sales SHALL validar los tokens internos con RS256/JWKS, `iss`, `aud=ticketera-internal`, `exp`, `kid`, `sub` no vacío y rol `SERVICE`. SHALL rechazar tokens de usuario en rutas internas y tokens internos en rutas de usuario. Cada endpoint interno SHALL autorizar el `sub` emisor permitido (Event: `sales-service`; Sales: `event-service`), sin confiar solo en la audiencia compartida.
+Event y Sales SHALL validar tokens internos con RS256/JWKS, `iss`, `aud=ticketera-internal`, `exp`, `kid`, `sub` y rol `SERVICE`. SHALL rechazar usuarios en rutas internas y tokens internos en rutas autenticadas de usuario. Cada endpoint interno SHALL autorizar el `sub` permitido (Event: `sales-service`; Sales: `event-service`), sin confiar solo en la audiencia.
 
 #### Scenario: S46 Token interno válido del emisor permitido
 - **WHEN** el emisor autorizado presenta un token interno vigente en el endpoint que le corresponde
@@ -236,8 +236,12 @@ Event y Sales SHALL validar los tokens internos con RS256/JWKS, `iss`, `aud=tick
 - **THEN** se responde 403 sin ejecutar la operación
 
 #### Scenario: S49 Token interno en ruta de usuario
-- **WHEN** se presenta un token interno `aud=ticketera-internal` en un endpoint público o de usuario
+- **WHEN** se presenta un token interno `aud=ticketera-internal` en un endpoint que exige autenticación de usuario
 - **THEN** se responde 401 sin autenticar a un usuario
+
+#### Scenario: Disponibilidad pública
+- **WHEN** se consulta `GET /v1/events/{id}/availability` sin credenciales o con un bearer interno
+- **THEN** Sales conserva el comportamiento público y no responde 401 solo por la presencia de ese bearer
 
 #### Scenario: S50 Token interno expirado o inválido
 - **WHEN** el token interno está expirado, tiene firma inválida, `kid` desconocido o audiencia incorrecta

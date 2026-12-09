@@ -3,6 +3,8 @@ Estado: propuesta para revisión grupal. No ratificada por todo el equipo ni imp
 Change: etapa-1-core-ticketera.
 Contrato fuente: docs/api/sales-openapi.yaml; reglas transversales en docs/contracts-etapa-1.md.
 Alcance: zonas, asientos, cupos, disponibilidad y readiness del Sales Service.
+Decisión pendiente C1: «ADMIN propietario» y «dueño o ADMIN» no son equivalentes. La implementación actual permite
+a ADMIN configurar inventario de eventos ajenos; C1 no altera esa política ni la presenta como ratificada.
 -->
 
 ## ADDED Requirements
