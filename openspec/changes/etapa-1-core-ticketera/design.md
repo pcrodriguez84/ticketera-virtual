@@ -7,6 +7,8 @@
 
 ## 1. Contexto, objetivos y límites
 
+**Integración P4B-A (09/12/2026, validada en el tercer intento):** `compose.integration.yaml` materializa las fronteras en una red interna por corrida. Las APIs se esperan por sondas independientes; el catálogo público de Event comprueba además su acceso SQL. La publicación exige readiness de Sales con token de Identity; Sales consulta Event con su propia identidad. Una cola enlazada recibe el Outbox sin consumidor de Sales hasta el bloque B. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6 sin debilitar guardas (secuencias vs. índices, `pg_settings` con `UPDATE` a `PUBLIC`, y TOAST de tablas Identity). Procedimiento, evidencia y correcciones: [runbook](../../../integration/etapa-1/README.md).
+
 La Etapa I requiere crear, editar, publicar y consultar eventos. `event-service` es dueño de los metadatos y del estado de publicación, **no** del inventario, las reservas, los asientos, los pagos ni los usuarios. Se integra con:
 
 - **Identity:** verifica JWT RS256 usando claves públicas/JWKS; no consulta Identity en cada solicitud.

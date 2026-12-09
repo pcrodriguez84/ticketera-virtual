@@ -372,10 +372,11 @@ def test_incomplete_or_excessive_privileges_rejected(
         del connection.privileges[key]
     else:
         connection.privileges[key] = not connection.privileges[key]
-    with pytest.raises(online.OnlineMigrationError, match="privileges"):
+    with pytest.raises(online.OnlineMigrationError, match="privileges") as exc:
         online.run_migration(
             connection, settings, target, online.MigrationOperation.UPGRADE
         )
+    assert exc.value.guard == f"acl_{key}"
     assert environment["commands"] == []
     assert connection.events[-1] == "rollback"
 
@@ -702,6 +703,14 @@ def test_declared_postgres17_acl_queries_cover_foreign_relations(
     assert "c.relkind IN ('r','p','v','m','f')" in normalized
     assert f"pg_catalog.{function}( c.oid, '{privileges}')" in normalized
     assert alias in online._FORBIDDEN_PRIVILEGES
+
+
+def test_sequence_acl_call_is_guarded_against_non_sequence_oids():
+    sql = ' '.join(str(online._PRIVILEGES_SQL).split())
+    assert ("CASE WHEN c.relkind = 'S' THEN "
+            "pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE') "
+            "ELSE false END) AS foreign_sequence_write") in sql
+    assert 'foreign_sequence_write' in online._FORBIDDEN_PRIVILEGES
 
 
 @pytest.mark.parametrize(

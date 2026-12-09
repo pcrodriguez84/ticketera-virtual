@@ -31,7 +31,11 @@ from app.infrastructure.db.migration_config import (
     MigrationTarget,
     reject_libpq_environment,
 )
-from app.infrastructure.db.migration_online import MigrationOperation, run_migration
+from app.infrastructure.db.migration_online import (
+    MigrationOperation,
+    OnlineMigrationError,
+    run_migration,
+)
 from integration.contracts import MigratorSecrets
 from integration.fixture import AdminPhase, build_compose_bootstrap_plan
 
@@ -527,6 +531,9 @@ def main():
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
             raise ValueError()
         commands[sys.argv[1]]()
+    except OnlineMigrationError as error:
+        print(f"B6 migration guard={error.guard}", file=sys.stderr)
+        return 1
     except Exception as error:
         command = (
             sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in commands else "invalid"

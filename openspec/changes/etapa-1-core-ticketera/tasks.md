@@ -7,6 +7,8 @@
 
 ## 0. Preparación y contratos (bloqueante para implementación compartida)
 
+> **Seguimiento P4B-A (09/12/2026, `integration/etapa-1`) — CERRADO:** integración real exitosa en Ubuntu (tercer intento). Compose validado, aislamiento B6 inspeccionado, APIs y workers saludables, smoke funcional `PASS` completo. Se marcan 7.3–7.7 como completadas. ID-G.10/11 permanecen abiertas (revisión grupal pendiente). El consumidor RabbitMQ de Sales es bloque B (pendiente). Deuda no bloqueante: deprecación de Pika `BlockingConnection`. Evidencia y comandos: [runbook](../../../integration/etapa-1/README.md).
+
 - [ ] 0.1 Comprobar que el repositorio está en `feature/event-service` y que no se sobrescriben cambios de terceros.
 - [ ] 0.2 Verificar la ubicación de los cinco contratos en `docs/` y las dos capacidades OpenSpec en `openspec/changes/etapa-1-core-ticketera/specs/`.
 - [ ] 0.3 Validar sintaxis y referencias de los tres YAML OpenAPI y del JSON Schema; documentar cualquier incompatibilidad detectada.
@@ -84,11 +86,11 @@
 
 - [ ] 7.1 Verificar rutas y respuestas implementadas frente a `docs/api/events-openapi.yaml` (tipos, errores, seguridad y ejemplos).
 - [ ] 7.2 Ejecutar pruebas unitarias y API con mocks; registrar comandos y resultados.
-- [ ] 7.3 Ejecutar pruebas reales con PostgreSQL y RabbitMQ; documentar configuración reproducible.
-- [ ] 7.4 Cuando Sales esté disponible, probar readiness real y consulta interna de Event; si no está, registrar explícitamente la dependencia pendiente.
-- [ ] 7.5 Cuando Identity esté disponible, probar JWT/JWKS reales; mientras tanto, mantener pruebas con claves de desarrollo.
-- [ ] 7.6 Añadir Event a Docker Compose **sin sustituir ni romper** `dev`, `demo-api`, `postgres`, `rabbitmq` o Nginx existente; validar con el equipo los puertos y servicios.
-- [ ] 7.7 Preparar evidencias: endpoints, errores, tiempos HTTP, tests, logs y flujo de publicación.
+- [x] 7.3 Ejecutar pruebas reales con PostgreSQL y RabbitMQ; documentar configuración reproducible.
+- [x] 7.4 Cuando Sales esté disponible, probar readiness real y consulta interna de Event; si no está, registrar explícitamente la dependencia pendiente.
+- [x] 7.5 Cuando Identity esté disponible, probar JWT/JWKS reales; mientras tanto, mantener pruebas con claves de desarrollo.
+- [x] 7.6 Añadir Event a Docker Compose **sin sustituir ni romper** `dev`, `demo-api`, `postgres`, `rabbitmq` o Nginx existente; validar con el equipo los puertos y servicios.
+- [x] 7.7 Preparar evidencias: endpoints, errores, tiempos HTTP, tests, logs y flujo de publicación.
 
 **Evidencia:** reporte de pruebas, capturas/comandos reproducibles y limitaciones identificadas.
 

@@ -18,7 +18,6 @@ SCHEMA = "events"
 
 
 def upgrade() -> None:
-    op.execute(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')
     op.create_table(
         "events",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),

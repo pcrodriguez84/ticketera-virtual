@@ -371,6 +371,21 @@ def test_entrypoints_sanitize_failures(monkeypatch, capsys):
     assert secret not in captured.out + captured.err
 
 
+@pytest.mark.parametrize("privilege,expected", [
+    ("foreign_table_write", "acl_foreign_table_write"), ("synthetic-secret", "unknown")
+])
+def test_setup_reports_only_guard_label(monkeypatch, capsys, privilege, expected):
+    def fail():
+        raise runtime.OnlineMigrationError("synthetic-secret", privilege=privilege)
+
+    monkeypatch.setattr(runtime.sys, "argv", ["runtime", "setup"])
+    monkeypatch.setattr(runtime, "setup", fail)
+    assert runtime.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"B6 migration guard={expected}\n"
+
+
 def test_native_compose_lifecycle_and_offline_build():
     compose = (ROOT / "integration/compose.yaml").read_text()
     launch = (ROOT / "integration/run_compose.sh").read_text()

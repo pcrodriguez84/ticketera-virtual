@@ -245,6 +245,9 @@ def _sql_plan(run_id, database, roles, scenario, secrets):
         roles.migrator,
     )
     add(AdminPhase.HARDEN, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+    # PostgreSQL 17 grants PUBLIC UPDATE on this view in template0. Remove it
+    # only in the new fixture database; keep the foreign-write guard exhaustive.
+    add(AdminPhase.HARDEN, "REVOKE UPDATE ON pg_catalog.pg_settings FROM PUBLIC")
     for schema, owner in (
         ("identity", roles.migrator),
         ("identity_fixture", roles.control_owner),

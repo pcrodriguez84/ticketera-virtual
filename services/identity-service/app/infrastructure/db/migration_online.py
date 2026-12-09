@@ -24,7 +24,26 @@ from app.infrastructure.db.migration_config import (
 
 
 class OnlineMigrationError(RuntimeError):
-    pass
+    # Public diagnostics use only fixed labels, never DB results or exception text.
+    _labels = {
+        "Active coordinator transaction required": "transaction",
+        "Private migration logging required": "private_logging",
+        "Migration fixture verification failed": "marker_read",
+        "Migration identity or schema mismatch": "destination_identity",
+        "Migration fixture marker rejected": "fixture_marker",
+        "Online migrations disabled without coordinator": "authorization",
+        "Migration operation rejected": "operation",
+        "Idle transactional PostgreSQL connection required": "connection_state",
+        "Idle transactional driver connection required": "driver_state",
+        "Authorized Alembic environment not entered": "alembic_entry",
+    }
+
+    def __init__(self, message, *, privilege=None):
+        super().__init__(message)
+        if privilege in _REQUIRED_PRIVILEGES + _FORBIDDEN_PRIVILEGES:
+            self.guard = "acl_" + privilege
+        else:
+            self.guard = self._labels.get(message, "unknown")
 
 
 class MigrationOperation(Enum):
@@ -66,7 +85,19 @@ SELECT r.rolsuper AS superuser, r.rolcreatedb AS createdb,
            AS foreign_schema_control,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname <> 'identity' AND c.relowner = r.oid)
+               WHERE n.nspname <> 'identity' AND c.relowner = r.oid
+               -- A table's TOAST storage lives in pg_toast, even when the
+               -- parent belongs to identity. Attribute it by OID, never name.
+               AND NOT (n.nspname = 'pg_toast' AND EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_class parent
+                   JOIN pg_catalog.pg_namespace ns ON ns.oid = parent.relnamespace
+                   WHERE ns.nspname = 'identity' AND parent.relowner = r.oid
+                   AND parent.relkind = 'r' AND parent.reltoastrelid <> 0
+                   AND ((c.relkind = 't' AND c.oid = parent.reltoastrelid)
+                        OR (c.relkind = 'i' AND EXISTS (
+                            SELECT 1 FROM pg_catalog.pg_index idx
+                            WHERE idx.indexrelid = c.oid
+                            AND idx.indrelid = parent.reltoastrelid))))))
            AS foreign_relation_owner,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -82,8 +113,11 @@ SELECT r.rolsuper AS superuser, r.rolcreatedb AS createdb,
             AS foreign_column_write,
        EXISTS (SELECT 1 FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname <> 'identity' AND c.relkind = 'S'
-               AND pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE'))
+               WHERE n.nspname <> 'identity'
+               -- AND predicates may be reordered; the ACL function rejects index OIDs.
+               AND CASE WHEN c.relkind = 'S' THEN
+                   pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE')
+                   ELSE false END)
            AS foreign_sequence_write,
        EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
@@ -204,10 +238,10 @@ def _verify_destination(connection, transaction, target):
         raise OnlineMigrationError("Migration identity or schema mismatch")
 
     privileges = connection.execute(_PRIVILEGES_SQL).mappings().one()
-    if any(privileges.get(key) is not True for key in _REQUIRED_PRIVILEGES) or any(
-        privileges.get(key) is not False for key in _FORBIDDEN_PRIVILEGES
-    ):
-        raise OnlineMigrationError("Migration role privileges rejected")
+    for keys, expected in ((_REQUIRED_PRIVILEGES, True), (_FORBIDDEN_PRIVILEGES, False)):
+        for key in keys:
+            if privileges.get(key) is not expected:
+                raise OnlineMigrationError("Migration role privileges rejected", privilege=key)
 
     marker = _read_marker(connection, target)
     if (

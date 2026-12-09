@@ -21,7 +21,6 @@ def _schema() -> str:
 
 def upgrade() -> None:
     schema = _schema()
-    op.execute(sa.schema.CreateSchema(schema, if_not_exists=True))
     op.create_table(
         "event_inventories",
         sa.Column("event_id", postgresql.UUID(as_uuid=True), nullable=False),
