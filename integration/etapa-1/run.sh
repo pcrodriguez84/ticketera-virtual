@@ -10,7 +10,7 @@ if [[ $action == prepare ]]; then
 import secrets, sys
 with open(sys.argv[1], 'x') as f:
     print('IDENTITY_B6_RUN_ID=' + secrets.token_hex(16), file=f)
-    for key in 'EVENT_APP EVENT_MIGRATOR SALES_APP SALES_MIGRATOR EVENT_SECRET SALES_SECRET BROKER_PASSWORD'.split():
+    for key in 'EVENT_APP EVENT_MIGRATOR SALES_APP SALES_MIGRATOR EVENT_SECRET SALES_SECRET BROKER_PASSWORD SALES_BROKER_PASSWORD'.split():
         print(key + '=' + secrets.token_hex(32), file=f)
 PY
   printf 'Ephemeral configuration ready.\n'; exit
@@ -19,6 +19,12 @@ fi
 set -a
 source "$dir/run.env"
 set +a
+if [[ ($action == logs || $action == down) && -z ${SALES_BROKER_PASSWORD:-} ]]; then
+  # Block A run.env files predate this variable. Compose still interpolates it
+  # for diagnostics/cleanup, but these actions never open an AMQP connection.
+  SALES_BROKER_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+  export SALES_BROKER_PASSWORD
+fi
 [[ $IDENTITY_B6_RUN_ID =~ ^[0-9a-f]{32}$ ]]
 project=etapa1-$IDENTITY_B6_RUN_ID
 export IDENTITY_B6_IMAGE=etapa1-identity:$IDENTITY_B6_RUN_ID IDENTITY_B6_POSTGRES_IMAGE=postgres:17 IDENTITY_B6_PROJECT=$project
@@ -39,13 +45,15 @@ case $action in
     "${dc[@]}" pull --policy missing postgres-integration rabbitmq
     "${dc[@]}" create --no-build --pull never
     python3 integration/etapa-1/inspect_run.py
-    "${dc[@]}" up -d --no-build --pull never --no-recreate --wait --wait-timeout 240 outbox expiration
+    "${dc[@]}" up -d --no-build --pull never --no-recreate --wait --wait-timeout 240 outbox expiration sales-consumer
     ;;
   smoke)
     [[ -e $dir/owned ]]
-    for worker in expiration outbox; do
+    for worker in expiration outbox sales-consumer; do
       running=$("${dc[@]}" ps --status running --services "$worker"); [[ $running == "$worker" ]]
     done
+    consumer_health=$("${dc[@]}" ps --all --format '{{.Health}}' sales-consumer)
+    [[ $consumer_health == healthy ]] || { printf 'Sales consumer is not healthy.\n' >&2; exit 1; }
     sample=$(openssl rand -hex 12)
     export ETAPA_G_OWNER_EMAIL="owner-$sample@example.com" ETAPA_G_CUSTOMER_EMAIL="customer-$sample@example.com"
     ETAPA_G_OWNER_PASSWORD=$(openssl rand -hex 24); export ETAPA_G_OWNER_PASSWORD
@@ -70,7 +78,7 @@ for line in sys.stdin:
     guard = re.fullmatch(r"\s*B6 migration guard=([a-z_]+)\s*", body)
     if re.fullmatch(r"(?:etapa1-[0-9a-f]{32}-)?setup-1", service.strip()) and guard:
         print("setup-1 guard=" + guard[1]); continue
-    m = re.search(r"\b(InsufficientPrivilege|OperationalError|UndefinedTable|IntegrityError|ValidationError|PermissionError|AMQPConnectionError|expiration_batch_failed|ERROR|FATAL|failed|Alembic (?:upgrade|check|current))\b", body)
+    m = re.search(r"\b(InsufficientPrivilege|OperationalError|UndefinedTable|IntegrityError|ValidationError|PermissionError|AMQPConnectionError|expiration_batch_failed|event_consumer_connection_failed|event_message_rejected|ERROR|FATAL|failed|Alembic (?:upgrade|check|current))\b", body)
     if m and re.fullmatch(r"[\w-]+\s*", service): print(service.strip(), m[0])'
     ;;
   down)

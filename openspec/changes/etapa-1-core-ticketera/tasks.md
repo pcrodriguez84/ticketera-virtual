@@ -7,7 +7,7 @@
 
 ## 0. Preparación y contratos (bloqueante para implementación compartida)
 
-> **Seguimiento P4B-A (09/12/2026, `integration/etapa-1`) — CERRADO:** integración real exitosa en Ubuntu (tercer intento). Compose validado, aislamiento B6 inspeccionado, APIs y workers saludables, smoke funcional `PASS` completo. Se marcan 7.3–7.7 como completadas. ID-G.10/11 permanecen abiertas (revisión grupal pendiente). El consumidor RabbitMQ de Sales es bloque B (pendiente). Deuda no bloqueante: deprecación de Pika `BlockingConnection`. Evidencia y comandos: [runbook](../../../integration/etapa-1/README.md).
+> **Seguimiento P4B-A (09/12/2026, `integration/etapa-1`) — CERRADO:** integración real exitosa en Ubuntu (tercer intento). Compose validado, aislamiento B6 inspeccionado, APIs y workers saludables, smoke funcional `PASS` completo. Se marcan 7.3–7.7 como completadas. ID-G.10/11 permanecen abiertas (revisión grupal pendiente). El consumidor RabbitMQ de Sales se planifica y registra en el bloque SALES-B posterior. Deuda no bloqueante: deprecación de Pika `BlockingConnection`. Evidencia y comandos: [runbook](../../../integration/etapa-1/README.md).
 
 - [ ] 0.1 Comprobar que el repositorio está en `feature/event-service` y que no se sobrescriben cambios de terceros.
 - [ ] 0.2 Verificar la ubicación de los cinco contratos en `docs/` y las dos capacidades OpenSpec en `openspec/changes/etapa-1-core-ticketera/specs/`.
@@ -250,3 +250,26 @@ eliminado. Ver `services/event-service/integration/README.md`, sección P4A.
 No acredita aprovisionamiento, TLS de despliegue, revisión grupal ni integración real.
 
 **Evidencia parcial de P1:** Para ID-G.9, `tests/test_service_tokens.py` de Identity cubre ID-AUTH-11/12 (S37–S45); faltan los escenarios de consumidores. Para ID-G.10 se verificaron configuración por entorno, aislamiento de secretos y ejemplo sin credenciales utilizables; faltan aprovisionamiento operativo y verificación de TLS. Para ID-G.11 quedaron registrados 928 tests aprobados y Ruff conforme en la bitácora de Identity; queda pendiente la revisión grupal. Al cierre de P1, ID-G.7/.8 seguían sin implementar; P2 y P3 registran su evidencia por separado. Ver matriz ID.8 de design.md e ID.9.8. ADR-022 sigue pendiente de ratificación grupal.
+
+---
+
+## Sales Service — Bloque B: consumidor `event.published.v1`
+
+> **Estado inicial:** planificación SDD incorporada el 09/12/2026 antes de modificar código. Base `integration/etapa-1`, HEAD `722e1fc`. El Bloque A y su evidencia histórica se conservan. Las tareas solo se marcarán tras verificar cada comportamiento; la ejecución Docker Compose real en Ubuntu se registrará por separado y no se presumirá desde el Dev Container.
+
+- [x] SALES-B.1 Revisar y actualizar proposal, spec, diseño y tareas con topología propia, contrato vigente, Inbox, proyección, ACK posterior a commit, reintentos acotados, DLQ, REST autoritativo y aislamiento del esquema `sales`.
+- [x] SALES-B.2 Agregar modelos y migración `0004` exclusivamente para `sales.inbox_messages` y `sales.published_events`, con unicidad por `messageId`, proyección por `eventId`, versión positiva y grants runtime mínimos.
+- [x] SALES-B.3 Incorporar el esquema JSON sin modificarlo y un validador de infraestructura con Draft 2020-12 y comprobación de formatos; rechazo permanente de JSON/metadatos inválidos sin escrituras.
+- [x] SALES-B.4 Implementar el caso de uso transaccional: `INSERT ... ON CONFLICT DO NOTHING` de Inbox, UPSERT condicionado a versión estrictamente mayor, resultados aplicado/duplicado/desactualizado y rollback completo ante fallos.
+- [x] SALES-B.5 Implementar el proceso consumidor RabbitMQ independiente, `prefetch=1`, ACK manual posterior al commit, duplicados sin efectos, reintentos con backoff acotado sobre la misma entrega, rechazo a DLQ sin requeue, reconexión y sonda de disponibilidad.
+- [x] SALES-B.6 Integrar cola/binding/DLQ durables y usuario RabbitMQ con permisos mínimos en `compose.integration.yaml`, además del servicio aislado `sales-consumer` y sus comprobaciones de arranque/salud.
+- [x] SALES-B.7 Extender el smoke para capturar el mensaje real, verificar Inbox/proyección, republicar el mismo `messageId`, probar ausencia de efectos duplicados y usar un mensaje posterior desactualizado como testigo de procesamiento y no regresión de versión.
+- [x] SALES-B.8 Ejecutar pruebas focalizadas de validación, deduplicación, atomicidad, versiones, ACK y errores; completar Ruff, `git diff --check`, `openspec validate --strict`, decisiones/runbook y comandos Ubuntu. Distinguir evidencia local de validación Compose en Ubuntu.
+
+**Evidencia SALES-B local (09/12/2026, Dev Container):** 61 pruebas puras y 10 con PostgreSQL temporal aprobadas; Ruff check/format, pip check, `bash -n`, compilación Python, assets Compose, `openspec validate etapa-1-core-ticketera --strict` y `git diff --check` conformes. Sin bases temporales residuales ni cambios en Identity/Event.
+
+**Evidencia SALES-B real (09/12/2026, Ubuntu):** integración exitosa en la corrida `etapa1-097dc21845bab49433dea0dcc57a4aaf`. Construcción de las tres imágenes, migraciones y aprovisionamiento completados; Identity, Event, Sales, RabbitMQ, PostgreSQL, Outbox Worker, Expiration Worker y Sales Consumer operativos. `PASS B6 isolation and tmpfs inspection`; `PASS availability, JWKS, customer registrations`; `PASS Sales persisted event.published.v1 and deduplicated repeated messageId`; `PASS DRAFT, real readiness before/after inventory, public PUBLISHED`; `PASS reservation, confirmed payment, replay and two persisted tickets`; `PASS outbox routed to etapa1.probe`. Compra de prueba: `1ef3fc4f-2834-4f3b-8298-159e642865f0`.
+
+**Incompatibilidad resuelta antes del éxito:** el `run.env` de una corrida del Bloque A no contenía `SALES_BROKER_PASSWORD`; Compose lo exigía incluso para `logs`/`down`. `run.sh` genera ahora un valor aleatorio efímero solo para esas acciones cuando falta, sin persistirlo ni usarlo para AMQP. La validación de arranque sigue siendo obligatoria y `prepare` crea la credencial real. La posterior secuencia `run down && run prepare && run validate && run up && run smoke` completó la integración exitosa registrada.
+
+**Pendientes:** regresión general del Bloque C; validación real específica de DLQ (el smoke no la ejercitó); revisión de interfaz web; ratificación grupal; deprecación de Pika `BlockingConnection`; contador volátil de reintentos y reprocesamiento manual de DLQ.

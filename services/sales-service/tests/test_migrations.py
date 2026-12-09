@@ -19,6 +19,8 @@ EXPECTED_TABLES = {
     "purchases",
     "tickets",
     "idempotency_keys",
+    "inbox_messages",
+    "published_events",
 }
 
 

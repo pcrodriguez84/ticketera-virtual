@@ -7,7 +7,7 @@
 
 ## 1. Contexto, objetivos y límites
 
-**Integración P4B-A (09/12/2026, validada en el tercer intento):** `compose.integration.yaml` materializa las fronteras en una red interna por corrida. Las APIs se esperan por sondas independientes; el catálogo público de Event comprueba además su acceso SQL. La publicación exige readiness de Sales con token de Identity; Sales consulta Event con su propia identidad. Una cola enlazada recibe el Outbox sin consumidor de Sales hasta el bloque B. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6 sin debilitar guardas (secuencias vs. índices, `pg_settings` con `UPDATE` a `PUBLIC`, y TOAST de tablas Identity). Procedimiento, evidencia y correcciones: [runbook](../../../integration/etapa-1/README.md).
+**Integración P4B-A (09/12/2026, validada en el tercer intento):** `compose.integration.yaml` materializa las fronteras en una red interna por corrida. Las APIs se esperan por sondas independientes; el catálogo público de Event comprueba además su acceso SQL. La publicación exige readiness de Sales con token de Identity; Sales consulta Event con su propia identidad. En la evidencia histórica del Bloque A, una cola enlazada recibió el Outbox sin consumidor de Sales. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6 sin debilitar guardas (secuencias vs. índices, `pg_settings` con `UPDATE` a `PUBLIC`, y TOAST de tablas Identity). Procedimiento, evidencia y correcciones: [runbook](../../../integration/etapa-1/README.md). El Bloque B se especifica en la sección SALES-B.
 
 La Etapa I requiere crear, editar, publicar y consultar eventos. `event-service` es dueño de los metadatos y del estado de publicación, **no** del inventario, las reservas, los asientos, los pagos ni los usuarios. Se integra con:
 
@@ -140,6 +140,75 @@ Criterio de terminado **para Event**: los endpoints cumplen OpenAPI; se conserva
 6. Aprobación de los contratos de Identity/Sales antes de considerar la integración definitiva.
 
 Registrar cualquier cambio incompatible primero en los contratos y specs, y luego adaptar implementación y tests. No editar unilateralmente los servicios ajenos.
+
+---
+
+## SALES-B — Consumidor RabbitMQ de Sales Service
+
+### SALES-B.1 Alcance y arquitectura hexagonal
+
+El Bloque B completa la comunicación asíncrona iniciada por Outbox sin alterar `event.published.v1`, los OpenAPI, Identity ni Event. Sales agrega un proceso independiente de FastAPI y del worker de expiración. El flujo se divide en:
+
+1. **Adapter de entrada RabbitMQ (infraestructura):** conexión, `prefetch=1`, consumo manual, validación UTF-8/JSON/JSON Schema y metadatos AMQP, ACK/reject, reintentos y reconexión.
+2. **Caso de uso (aplicación):** recibe un DTO ya validado, delimita una transacción y devuelve `APPLIED`, `DUPLICATE` o `STALE`; no importa Pika ni JSON Schema.
+3. **Adapter de persistencia (infraestructura):** modelos SQLAlchemy y repositorio PostgreSQL para Inbox y proyección. Ninguna consulta accede a `events` o `identity`.
+4. **Composition root:** crea un engine por proceso, inyecta la session factory y expone el comando `python -m app.workers.event_published_consumer`.
+
+La proyección es lectura local eventualmente consistente. El cliente HTTP `EventCatalogClient` continúa siendo la autoridad para configurar inventario y reservar; las compras siguen dependiendo de reservas y bloqueos transaccionales. El consumidor no invoca casos de uso de inventario ni crea disponibilidad.
+
+### SALES-B.2 Topología y credenciales
+
+| Recurso | Decisión |
+| --- | --- |
+| Exchange de origen | `ticketera.events`, topic durable existente |
+| Routing key | `event.published.v1`, sin cambios |
+| Cola Sales | `sales.event-published`, durable, ACK manual |
+| DLX Sales | `ticketera.sales.dead`, direct durable |
+| DLQ Sales | `sales.event-published.dlq`, durable, enlazada con `sales.event-published.dead` |
+| Argumentos de la cola principal | `x-dead-letter-exchange=ticketera.sales.dead`, `x-dead-letter-routing-key=sales.event-published.dead` |
+
+El job de topología declara estos recursos antes de iniciar Outbox y el consumidor. La integración aprovisiona `sales-consumer` mediante la API Management disponible solo en la red interna, con `configure='^$'`, `write='^$'` y `read='^sales\.event-published$'`. El consumidor no recibe credenciales del Outbox, secretos JWT ni permisos sobre la sonda o la DLQ. El smoke usa una credencial de prueba separada de la del consumidor para capturar/republicar mensajes.
+
+### SALES-B.3 Contrato y persistencia Sales
+
+Se copia sin cambios `docs/events/event.published.v1.schema.json` al paquete de infraestructura de Sales. `Draft202012Validator` usa `FormatChecker`; se exige `content_type=application/json`, `type=event.published.v1` y coincidencia entre AMQP `message_id` y el `messageId` del cuerpo. `correlationId` es opcional y solo se propaga a logs. Los errores de validación no abren una transacción de proyección.
+
+Migración lineal `0004_event_inbox`, después de `0003_idempotency_keys`:
+
+- **`sales.inbox_messages`:** `message_id` UUID PK, `event_id` UUID, `version` entero positivo, `payload` JSONB y `received_at` TIMESTAMPTZ. No hay FK hacia otros esquemas ni actualización de la fila en un duplicado.
+- **`sales.published_events`:** `event_id` UUID PK, `version` entero positivo, `occurred_at`, `title`, `starts_at`, `ends_at`, `venue` JSONB, `created_at` y `updated_at`. No contiene stock ni estado autoritativo de Event.
+
+Ambas tablas usan únicamente el esquema configurado de Sales y los grants runtime se limitan a `SELECT, INSERT, UPDATE`.
+
+### SALES-B.4 Transacción, deduplicación y versiones
+
+Por cada intento se abre una sesión nueva y un único `session.begin()`:
+
+1. Insertar Inbox con `INSERT ... ON CONFLICT (message_id) DO NOTHING ... RETURNING`.
+2. Si no devuelve fila, finalizar la transacción como `DUPLICATE`; no releer ni actualizar proyección y no modificar la fila Inbox.
+3. Si inserta, ejecutar UPSERT de `published_events` por `event_id`. El `DO UPDATE` tiene `WHERE published_events.version < EXCLUDED.version` y `RETURNING event_id`.
+4. Si actualiza/inserta, devolver `APPLIED`; si la condición excluye una versión igual/anterior, conservar la fila y devolver `STALE`. La Inbox nueva también se confirma para ese mensaje desactualizado.
+5. Confirmar antes de devolver el control al adapter. Cualquier excepción revierte Inbox y proyección juntas.
+
+La restricción única resuelve carreras entre réplicas. La entrega RabbitMQ sigue siendo **al menos una vez**: si el proceso cae después del commit y antes del ACK, la reentrega encuentra Inbox, no repite efectos y se confirma. Esto es idempotencia de aplicación, no una promesa exactly-once del broker.
+
+### SALES-B.5 ACK, reintentos y DLQ
+
+| Resultado | Acción AMQP |
+| --- | --- |
+| `APPLIED`, `DUPLICATE`, `STALE` tras commit | `basic_ack` |
+| Error transitorio recuperable antes del máximo | Nueva sesión e intento sobre la misma entrega tras backoff exponencial; sin NACK/requeue |
+| Error transitorio al agotar `SALES_SERVICE_CONSUMER_MAX_ATTEMPTS` (3 por defecto) | `basic_reject(requeue=False)` → DLQ |
+| JSON/esquema/metadatos inválidos o error permanente | `basic_reject(requeue=False)` → DLQ |
+| Fallo de ACK/cierre AMQP | Reentrega posterior; Inbox absorbe el duplicado |
+
+No se introducen colas de retry, TTL ni republicación del consumidor: acotar los intentos sobre la entrega ya recibida evita ciclos de reencolado y reduce permisos. Un crash puede reiniciar el contador volátil, como limitación explícita de la entrega at-least-once; nunca se ejecuta un loop `nack(requeue=True)`.
+
+### SALES-B.6 Disponibilidad, integración y pruebas
+
+`compose.integration.yaml` agrega `sales-consumer`, dependiente de migraciones/grants/topología, sin puertos y con solo DSN Sales y AMQP propio. Un archivo de heartbeat en tmpfs se actualiza mientras conexión/canal están activos; `python -m app.workers.event_published_consumer --healthcheck` exige frescura y el runner comprueba salud, no solo proceso vivo.
+
+Pruebas focalizadas: contrato y formatos; primera entrega; duplicado secuencial y concurrente; rollback entre Inbox/proyección y en commit; versión igual/anterior; orden commit→ACK; reintento recuperable y agotado; inválido/permanente a DLQ; migraciones y esquema configurable. El smoke captura el mensaje real en una cola temporal, espera Inbox/proyección, republica exactamente los mismos bytes/propiedades y publica después un `messageId` nuevo con versión anterior. Como el consumidor es FIFO con `prefetch=1`, observar la Inbox del testigo prueba que el duplicado anterior terminó; se verifica una sola Inbox original y proyección/version/timestamps sin regresión. La ejecución real Compose queda pendiente de Ubuntu y no se atribuye al Dev Container.
 
 ---
 

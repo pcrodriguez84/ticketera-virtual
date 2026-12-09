@@ -3,8 +3,8 @@ Estado: propuesta para revisión grupal. No ratificada por todo el equipo ni imp
 Change: etapa-1-core-ticketera.
 Contrato fuente: docs/api/sales-openapi.yaml; reglas transversales en docs/contracts-etapa-1.md.
 Alcance: reservas, expiración, compras simuladas, tickets e idempotencia del Sales Service.
-Fuera de alcance de esta implementación: el consumo de event.published.v1 por Sales queda diferido y las reservas
-revalidan el evento por HTTP interno; precio, importes y cobro real no están definidos en el OpenAPI de Etapa I.
+El consumo de event.published.v1 por Sales se especifica en event-publication-integration y no reemplaza
+la revalidación del evento por HTTP interno; precio, importes y cobro real no están definidos en el OpenAPI de Etapa I.
 -->
 
 ## ADDED Requirements

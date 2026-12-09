@@ -17,6 +17,7 @@ x-sales-db: &sales-db
   SALES_SERVICE_ENVIRONMENT: test
   SALES_SERVICE_DATABASE_URL: postgresql+psycopg://sales_app:${SALES_APP:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
 x-amqp: &amqp amqp://outbox:${BROKER_PASSWORD:?}@rabbitmq:5672/%2F
+x-sales-amqp: &sales-amqp amqp://sales-consumer:${SALES_BROKER_PASSWORD:?}@rabbitmq:5672/%2F
 x-migrated: &migrated
   grants: {condition: service_completed_successfully}
   identity: {condition: service_healthy}
@@ -50,7 +51,7 @@ services:
     depends_on:
       grants: {condition: service_completed_successfully}
   rabbitmq:
-    image: rabbitmq:4
+    image: rabbitmq:4-management
     networks: [isolated]
     tmpfs: [/var/lib/rabbitmq]
     environment:
@@ -103,7 +104,12 @@ services:
   topology:
     <<: *event
     depends_on: {rabbitmq: {condition: service_healthy}}
-    environment: {AMQP_URL: *amqp}
+    environment:
+      AMQP_URL: *amqp
+      AMQP_MANAGEMENT_URL: http://rabbitmq:15672/api
+      BROKER_USERNAME: outbox
+      BROKER_PASSWORD: ${BROKER_PASSWORD:?}
+      SALES_BROKER_PASSWORD: ${SALES_BROKER_PASSWORD:?}
     volumes: [./integration/etapa-1/topology.py:/jobs/topology.py:ro]
     command: [python, /jobs/topology.py]
   event-service:
@@ -145,6 +151,20 @@ services:
       EVENT_SERVICE_RABBITMQ_URL: *amqp
       EVENT_SERVICE_RABBITMQ_MANDATORY: 'true'
     command: [python, -m, app.workers.outbox_worker]
+  sales-consumer:
+    <<: *sales
+    depends_on:
+      grants: {condition: service_completed_successfully}
+      topology: {condition: service_completed_successfully}
+    environment:
+      <<: *sales-db
+      SALES_SERVICE_RABBITMQ_URL: *sales-amqp
+      SALES_SERVICE_RABBITMQ_QUEUE: sales.event-published
+      SALES_SERVICE_CONSUMER_MAX_ATTEMPTS: '3'
+    command: [python, -m, app.workers.event_published_consumer]
+    healthcheck:
+      <<: *probe
+      test: [CMD, python, -m, app.workers.event_published_consumer, --healthcheck]
   expiration:
     <<: *sales
     depends_on: *apis
@@ -153,6 +173,9 @@ services:
   smoke:
     <<: *sales
     profiles: [smoke]
+    environment:
+      <<: *sales-db
+      AMQP_URL: *amqp
     volumes:
       - ./integration/etapa-1/smoke.py:/jobs/smoke.py:ro
       - ./services/sales-service/integration/etapa-g/scripts/prepare_users.py:/jobs/prepare_users.py:ro

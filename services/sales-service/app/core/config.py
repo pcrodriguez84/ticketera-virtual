@@ -42,6 +42,21 @@ class Settings(BaseSettings):
     reservation_expiration_poll_seconds: float = Field(default=5.0, gt=0)
     payment_simulation_approve: bool = True
 
+    rabbitmq_url: SecretStr | None = Field(default=None, repr=False)
+    rabbitmq_queue: str = "sales.event-published"
+    consumer_max_attempts: int = Field(default=3, ge=1, le=10)
+    consumer_retry_backoff_seconds: float = Field(
+        default=0.25, gt=0, allow_inf_nan=False
+    )
+    consumer_reconnect_seconds: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+    consumer_process_events_timeout_seconds: float = Field(
+        default=1.0, gt=0, allow_inf_nan=False
+    )
+    consumer_health_file: str = "/tmp/sales-event-consumer.health"
+    consumer_health_max_age_seconds: float = Field(
+        default=10.0, gt=0, allow_inf_nan=False
+    )
+
     @model_validator(mode="after")
     def validate_auth_separation(self):
         if self.jwt_user_audience == self.jwt_internal_audience:

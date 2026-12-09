@@ -25,6 +25,11 @@ def test_settings_defaults_are_safe() -> None:
     assert settings.internal_client_secret is None
     assert settings.identity_token_timeout_seconds == 3.0
     assert settings.allow_insecure_internal_http is False
+    assert settings.rabbitmq_url is None
+    assert settings.rabbitmq_queue == "sales.event-published"
+    assert settings.consumer_max_attempts == 3
+    assert settings.consumer_retry_backoff_seconds == 0.25
+    assert settings.consumer_health_max_age_seconds == 10.0
     assert not hasattr(settings, "service_token")
 
 
@@ -42,6 +47,8 @@ def test_settings_read_environment_variables(monkeypatch) -> None:
     monkeypatch.setenv("SALES_SERVICE_INTERNAL_CLIENT_SECRET", "fixture-secret")
     monkeypatch.setenv("SALES_SERVICE_IDENTITY_TOKEN_TIMEOUT_SECONDS", "2.5")
     monkeypatch.setenv("SALES_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP", "true")
+    monkeypatch.setenv("SALES_SERVICE_RABBITMQ_URL", "amqp://sales:fixture@rabbit/%2F")
+    monkeypatch.setenv("SALES_SERVICE_CONSUMER_MAX_ATTEMPTS", "4")
 
     settings = Settings()
 
@@ -58,7 +65,10 @@ def test_settings_read_environment_variables(monkeypatch) -> None:
     assert settings.internal_client_secret.get_secret_value() == "fixture-secret"
     assert settings.identity_token_timeout_seconds == 2.5
     assert settings.allow_insecure_internal_http is True
+    assert settings.rabbitmq_url.get_secret_value() == "amqp://sales:fixture@rabbit/%2F"
+    assert settings.consumer_max_attempts == 4
     assert "fixture-secret" not in repr(settings)
+    assert "fixture@rabbit" not in repr(settings)
 
 
 @pytest.mark.parametrize(
@@ -68,6 +78,11 @@ def test_settings_read_environment_variables(monkeypatch) -> None:
         {"reservation_expiration_batch_size": -1},
         {"reservation_expiration_poll_seconds": 0},
         {"reservation_expiration_poll_seconds": -0.5},
+        {"consumer_max_attempts": 0},
+        {"consumer_max_attempts": 11},
+        {"consumer_retry_backoff_seconds": 0},
+        {"consumer_reconnect_seconds": 0},
+        {"consumer_health_max_age_seconds": 0},
     ],
 )
 def test_settings_validate_worker_parameters(overrides) -> None:
