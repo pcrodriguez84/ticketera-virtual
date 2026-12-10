@@ -19,6 +19,17 @@ jobs:
           - identity-service
           - event-service
           - sales-service
+    services:
+      postgres:
+        # An empty image disables this service for the Identity job.
+        image: ${{ matrix.service != 'identity-service' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_PASSWORD: ci-bootstrap-only
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 30
     defaults:
       run:
         working-directory: services/${{ matrix.service }}
@@ -40,7 +51,23 @@ jobs:
         run: ruff check .
       - name: Tests
         if: matrix.service != 'identity-service'
-        run: pytest
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          # Disposable job-local instance; tests own only their temporary databases.
+          psql 'postgresql://postgres:ci-bootstrap-only@127.0.0.1:55432/postgres' -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE ci_tests LOGIN CREATEDB PASSWORD 'ci-tests-only'"
+          prefix=${SERVICE%-service}
+          export "${prefix^^}_SERVICE_TEST_ADMIN_DATABASE_URL=postgresql+psycopg://ci_tests:ci-tests-only@127.0.0.1:55432/postgres"
+          pytest -ra --junitxml="$RUNNER_TEMP/tests.xml"
+          python - "$RUNNER_TEMP/tests.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          skipped = ET.parse(sys.argv[1]).findall('.//skipped')
+          if skipped:
+              sys.exit(f'{len(skipped)} unexpected skips; see pytest -ra above')
+          PY
       - name: Identity tests
         if: matrix.service == 'identity-service'
         run: PYTHONPATH="$PWD" python -m pytest -ra

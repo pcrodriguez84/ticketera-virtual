@@ -137,6 +137,8 @@ def home(monkeypatch, tmp_path):
     path.mkdir(mode=0o700)
     monkeypatch.setattr(connections, "HOME_PATH", path)
     monkeypatch.setenv("HOME", str(path))
+    # Hosted Ubuntu exports a separate config root even when HOME is replaced.
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     return path
 
 

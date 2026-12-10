@@ -47,3 +47,22 @@ No se ejecutaron Docker/Compose, contenedores, bases de datos, suites completas,
 6. Archivar el change únicamente después de cumplir los criterios C3; el archivado no forma parte de esta actualización.
 
 La matriz requisito–estado–respaldo–evidencia–pendiente está en [`cumplimiento-etapa-1.md`](cumplimiento-etapa-1.md).
+
+## 10/12/2026 — CI de `integration/etapa-1`, base `3c32358`
+
+El [run 48443279624](https://github.com/pcrodriguez84/ticketera-virtual/actions/runs/48443279624) registró Identity 859 aprobados / 72 fallidos, Event 105 aprobados / 70 omitidos y Sales 167 aprobados / 167 omitidos.
+
+**Identity.** La [imagen Ubuntu del runner](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/configure-environment.sh) define `XDG_CONFIG_HOME`. La fixture `home` sustituía `HOME` por un directorio privado vacío pero conservaba esa segunda raíz de configuración. Su mera presencia basta para que `_client_environment()` devuelva `unsafe_environment` antes del engine simulado; por eso tampoco se alcanzaban las comprobaciones de logging, driver, verificación y cleanup. Se aisló esa variable con `monkeypatch.delenv` solo en la fixture de ambos módulos. El harness y las assertions no cambiaron: el caso negativo `xdg` vuelve a introducir la variable y exige rechazo antes del engine.
+
+Reproducción desde `services/identity-service`, con el entorno Python del servicio activo:
+
+```bash
+XDG_CONFIG_HOME="$HOME/.config" PYTHONPATH="$PWD" python -m pytest -o addopts='' -q \
+  tests/infrastructure/test_integration_connections.py tests/infrastructure/test_integration_fixture.py
+```
+
+Con idéntica selección y entorno: **189 aprobados / 72 fallidos antes; 261 aprobados después**. Ruff conforme sobre el archivo Python modificado. El diagnóstico combina la configuración publicada de la imagen y la reproducción local; no se obtuvo un volcado del entorno del job histórico.
+
+**Event y Sales.** Las fixtures `migrated_database` omiten sus dependientes si falta `EVENT_SERVICE_TEST_ADMIN_DATABASE_URL` o `SALES_SERVICE_TEST_ADMIN_DATABASE_URL`, respectivamente. Se confirmó el motivo con un caso de migraciones por servicio sin la variable. El workflow ahora proporciona un PostgreSQL 17 descartable por job de Event/Sales, con healthcheck y puerto en loopback. Cada suite recibe su URL explícita con un rol `CREATEDB` no superusuario; las fixtures migran y eliminan bases de nombre aleatorio. No hace falta RabbitMQ ni otro microservicio para estos casos. El paso falla si el informe de pytest registra skips, incluso si la fixture omitiera tests por un fallo de conexión.
+
+**Límite de verificación.** YAML parseado y shell del paso validado con `bash -n`. No se levantó PostgreSQL local ni se tocó Docker operativo. Pendiente: nueva corrida de Actions sobre los cambios, con Identity sin los 72 fallos y Event/Sales ejecutando sus 175/334 casos sin omisiones.
