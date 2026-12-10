@@ -117,17 +117,6 @@ def get_user_token(cfg: Config, sub: str) -> str:
     return data["access_token"]
 
 
-def get_service_token(cfg: Config) -> str:
-    status, data = http_json(
-        "POST",
-        f"{cfg.jwks_base}/token/service",
-        {"sub": "event-service", "roles": ["SERVICE"]},
-    )
-    if status != 200:
-        raise RuntimeError(f"token/service failed: {status} {data}")
-    return data["access_token"]
-
-
 def create_draft(cfg: Config, token: str) -> dict:
     payload = {
         "title": f"ES7 Smoke {uuid.uuid4().hex[:8]}",

@@ -1,8 +1,10 @@
+from time import time
 from uuid import uuid4
 
 import httpx
 import pytest
 
+from app.application.ports.service_token_provider import ServiceToken
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.infrastructure.sales.readiness_http_client import HttpSalesReadinessClient
@@ -13,17 +15,17 @@ class StaticTokenProvider:
         self.token = token
         self.exc = exc
 
-    def get_token(self):
+    def get_token(self, correlation_id):
         if self.exc:
             raise self.exc
-        return self.token
+        return ServiceToken(self.token, int(time()) + 120)
 
 
 def settings():
     return Settings(
         sales_base_url="http://sales.test",
+        allow_insecure_internal_http=True,
         sales_readiness_timeout_seconds=0.5,
-        service_token="ignored",
     )
 
 
@@ -108,3 +110,46 @@ def test_readiness_missing_service_token_fails_safe():
     with pytest.raises(AppError) as exc:
         client.get_inventory_readiness(event_id, correlation_id="c")
     assert exc.value.code == "SERVICE_AUTH_UNAVAILABLE"
+
+
+@pytest.mark.parametrize(
+    ("status", "expired", "second", "expected"),
+    [
+        (401, True, 200, 2),
+        (401, True, 401, 2),
+        (401, False, 200, 1),
+        (403, True, 200, 1),
+    ],
+)
+def test_only_replay_expired_401(status, expired, second, expected):
+    event_id = uuid4()
+    tokens = []
+    sent = []
+
+    class Provider:
+        def get_token(self, correlation_id):
+            tokens.append(correlation_id)
+            return ServiceToken(
+                str(len(tokens)), int(time()) + (-1 if expired else 120)
+            )
+
+    def sales(request):
+        sent.append(
+            (request.headers["authorization"], request.headers["x-correlation-id"])
+        )
+        return httpx.Response(
+            status if len(sent) == 1 else second,
+            json={"eventId": str(event_id), "ready": True},
+        )
+
+    client = HttpSalesReadinessClient(
+        settings(), Provider(), httpx.MockTransport(sales)
+    )
+    if expected == 2 and second == 200:
+        assert client.get_inventory_readiness(event_id, correlation_id="corr").ready
+    else:
+        with pytest.raises(AppError) as err:
+            client.get_inventory_readiness(event_id, correlation_id="corr")
+        assert err.value.code == "SALES_UNAVAILABLE"
+    assert tokens == ["corr"] * expected
+    assert sent == [(f"Bearer {i + 1}", "corr") for i in range(expected)]

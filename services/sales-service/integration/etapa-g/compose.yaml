@@ -1,0 +1,207 @@
+name: ${ETAPA_G_PROJECT:?Set a fresh etapa-g project}
+
+x-event-build: &event-build
+  context: ../../../event-service
+  dockerfile: Dockerfile
+
+x-sales-build: &sales-build
+  context: ../..
+  dockerfile: Dockerfile
+
+services:
+  postgres-etapa-g:
+    image: postgres:17
+    pull_policy: never
+    environment:
+      POSTGRES_USER: etapa_g_admin
+      POSTGRES_PASSWORD: ${ETAPA_G_ADMIN_PASSWORD:?Set the ephemeral admin password}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      PGDATA: /var/lib/postgresql/data
+    tmpfs:
+      - /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=256m,mode=0700
+    networks: [integration]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U etapa_g_admin -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  db-bootstrap:
+    image: postgres:17
+    pull_policy: never
+    entrypoint: ["/bin/bash", "/scripts/bootstrap_db.sh"]
+    environment:
+      ETAPA_G_ADMIN_PASSWORD: ${ETAPA_G_ADMIN_PASSWORD:?}
+      ETAPA_G_EVENT_MIGRATOR_PASSWORD: ${ETAPA_G_EVENT_MIGRATOR_PASSWORD:?}
+      ETAPA_G_EVENT_APP_PASSWORD: ${ETAPA_G_EVENT_APP_PASSWORD:?}
+      ETAPA_G_SALES_MIGRATOR_PASSWORD: ${ETAPA_G_SALES_MIGRATOR_PASSWORD:?}
+      ETAPA_G_SALES_APP_PASSWORD: ${ETAPA_G_SALES_APP_PASSWORD:?}
+    volumes:
+      - ./scripts:/scripts:ro
+    networks: [integration]
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    restart: "no"
+
+  event-service-migrate:
+    image: ${ETAPA_G_EVENT_IMAGE:?Set the Event image tag}
+    build: *event-build
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      EVENT_SERVICE_ENVIRONMENT: test
+      EVENT_SERVICE_DATABASE_URL: postgresql+psycopg://event_migrator:${ETAPA_G_EVENT_MIGRATOR_PASSWORD:?}@postgres-etapa-g:5432/event_service
+      EVENT_SERVICE_DB_SCHEMA: events
+    networks: [integration]
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    restart: "no"
+
+  sales-service-migrate:
+    image: ${ETAPA_G_SALES_IMAGE:?Set the Sales image tag}
+    build: *sales-build
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      SALES_SERVICE_ENVIRONMENT: test
+      SALES_SERVICE_DATABASE_URL: postgresql+psycopg://sales_migrator:${ETAPA_G_SALES_MIGRATOR_PASSWORD:?}@postgres-etapa-g:5432/sales_service
+      SALES_SERVICE_DB_SCHEMA: sales
+    networks: [integration]
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    restart: "no"
+
+  db-grants:
+    image: postgres:17
+    pull_policy: never
+    entrypoint: ["/bin/bash", "/scripts/grant_runtime_privileges.sh"]
+    environment:
+      ETAPA_G_ADMIN_PASSWORD: ${ETAPA_G_ADMIN_PASSWORD:?}
+    volumes:
+      - ./scripts:/scripts:ro
+    networks: [integration]
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    restart: "no"
+
+  event-service-api:
+    image: ${ETAPA_G_EVENT_IMAGE:?Set the Event image tag}
+    build: *event-build
+    pull_policy: never
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      EVENT_SERVICE_ENVIRONMENT: test
+      EVENT_SERVICE_LOG_LEVEL: INFO
+      EVENT_SERVICE_DATABASE_URL: postgresql+psycopg://event_app:${ETAPA_G_EVENT_APP_PASSWORD:?}@postgres-etapa-g:5432/event_service
+      EVENT_SERVICE_DB_SCHEMA: events
+      EVENT_SERVICE_JWT_ISSUER: ticketera-identity
+      EVENT_SERVICE_JWT_USER_AUDIENCE: ticketera-api
+      EVENT_SERVICE_JWT_INTERNAL_AUDIENCE: ticketera-internal
+      EVENT_SERVICE_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
+      EVENT_SERVICE_JWT_JWKS_TIMEOUT_SECONDS: "5"
+      EVENT_SERVICE_JWT_JWKS_CACHE_TTL_SECONDS: "0"
+      EVENT_SERVICE_SALES_BASE_URL: http://sales-service:8000
+      EVENT_SERVICE_SALES_READINESS_TIMEOUT_SECONDS: "5"
+      EVENT_SERVICE_SERVICE_TOKEN: ${ETAPA_G_SERVICE_TOKEN:?}
+    networks:
+      integration:
+        aliases:
+          - event-service
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: "no"
+
+  sales-service-api:
+    image: ${ETAPA_G_SALES_IMAGE:?Set the Sales image tag}
+    build: *sales-build
+    pull_policy: never
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      SALES_SERVICE_ENVIRONMENT: test
+      SALES_SERVICE_LOG_LEVEL: INFO
+      SALES_SERVICE_DATABASE_URL: postgresql+psycopg://sales_app:${ETAPA_G_SALES_APP_PASSWORD:?}@postgres-etapa-g:5432/sales_service
+      SALES_SERVICE_DB_SCHEMA: sales
+      SALES_SERVICE_JWT_ISSUER: ticketera-identity
+      SALES_SERVICE_JWT_USER_AUDIENCE: ticketera-api
+      SALES_SERVICE_JWT_INTERNAL_AUDIENCE: ticketera-internal
+      SALES_SERVICE_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
+      SALES_SERVICE_JWT_JWKS_TIMEOUT_SECONDS: "5"
+      SALES_SERVICE_JWT_JWKS_CACHE_TTL_SECONDS: "0"
+      SALES_SERVICE_EVENT_SERVICE_BASE_URL: http://event-service:8000
+      SALES_SERVICE_EVENT_SERVICE_TIMEOUT_SECONDS: "5"
+      SALES_SERVICE_SERVICE_TOKEN: ${ETAPA_G_SERVICE_TOKEN:?}
+      SALES_SERVICE_PAYMENT_SIMULATION_APPROVE: "true"
+      SALES_SERVICE_RESERVATION_TTL_SECONDS: "600"
+    networks:
+      integration:
+        aliases:
+          - sales-service
+    depends_on:
+      postgres-etapa-g:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: "no"
+
+  prepare-users:
+    image: ${ETAPA_G_SALES_IMAGE:?Set the Sales image tag}
+    pull_policy: never
+    command: ["python", "/scripts/prepare_users.py"]
+    environment:
+      ETAPA_G_IDENTITY_BASE_URL: http://identity:8001
+      ETAPA_G_RUN_ID: ${ETAPA_G_RUN_ID:?}
+      ETAPA_G_OWNER_EMAIL: ${ETAPA_G_OWNER_EMAIL:?}
+      ETAPA_G_OWNER_PASSWORD: ${ETAPA_G_OWNER_PASSWORD:?}
+      ETAPA_G_CUSTOMER_EMAIL: ${ETAPA_G_CUSTOMER_EMAIL:?}
+      ETAPA_G_CUSTOMER_PASSWORD: ${ETAPA_G_CUSTOMER_PASSWORD:?}
+      ETAPA_G_OTHER_EMAIL: ${ETAPA_G_OTHER_EMAIL:?}
+      ETAPA_G_OTHER_PASSWORD: ${ETAPA_G_OTHER_PASSWORD:?}
+    volumes:
+      - ./scripts:/scripts:ro
+    networks: [integration]
+    restart: "no"
+
+  smoke:
+    image: ${ETAPA_G_SALES_IMAGE:?Set the Sales image tag}
+    pull_policy: never
+    command: ["python", "/scripts/smoke_e2e.py"]
+    environment:
+      ETAPA_G_RUN_ID: ${ETAPA_G_RUN_ID:?}
+      ETAPA_G_IDENTITY_BASE_URL: http://identity:8001
+      ETAPA_G_EVENT_BASE_URL: http://event-service:8000
+      ETAPA_G_SALES_BASE_URL: http://sales-service:8000
+      ETAPA_G_SERVICE_TOKEN: ${ETAPA_G_SERVICE_TOKEN:?}
+      ETAPA_G_OWNER_EMAIL: ${ETAPA_G_OWNER_EMAIL:?}
+      ETAPA_G_OWNER_PASSWORD: ${ETAPA_G_OWNER_PASSWORD:?}
+      ETAPA_G_CUSTOMER_EMAIL: ${ETAPA_G_CUSTOMER_EMAIL:?}
+      ETAPA_G_CUSTOMER_PASSWORD: ${ETAPA_G_CUSTOMER_PASSWORD:?}
+      ETAPA_G_OTHER_EMAIL: ${ETAPA_G_OTHER_EMAIL:?}
+      ETAPA_G_OTHER_PASSWORD: ${ETAPA_G_OTHER_PASSWORD:?}
+      ETAPA_G_POSTGRES_ADMIN_URL: postgresql://etapa_g_admin:${ETAPA_G_ADMIN_PASSWORD:?}@postgres-etapa-g:5432/postgres
+      ETAPA_G_SALES_APP_URL: postgresql://sales_app:${ETAPA_G_SALES_APP_PASSWORD:?}@postgres-etapa-g:5432/sales_service
+      ETAPA_G_EVENT_APP_URL: postgresql://event_app:${ETAPA_G_EVENT_APP_PASSWORD:?}@postgres-etapa-g:5432/event_service
+    volumes:
+      - ./scripts:/scripts:ro
+    networks: [integration]
+    restart: "no"
+
+networks:
+  integration:
+    external: true
+    name: ${ETAPA_G_NETWORK:?Set the isolated network name}

@@ -1,3 +1,4 @@
+from time import time
 from uuid import UUID
 
 import httpx
@@ -25,11 +26,13 @@ class HttpSalesReadinessClient(SalesReadinessClient):
     def get_inventory_readiness(
         self, event_id: UUID, *, correlation_id: str
     ) -> InventoryReadiness:
-        token = self._token_provider.get_token()
         base_url = self._settings.sales_base_url.rstrip("/")
+        if not self._settings.internal_url_allowed(base_url):
+            raise AppError(503, "SALES_UNAVAILABLE", "Sales service unavailable")
+        token = self._token_provider.get_token(correlation_id)
         url = f"{base_url}/internal/v1/events/{event_id}/inventory-readiness"
         headers = {
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {token.bearer}",
             "X-Correlation-ID": correlation_id,
             "Accept": "application/json",
         }
@@ -37,8 +40,16 @@ class HttpSalesReadinessClient(SalesReadinessClient):
             with httpx.Client(
                 timeout=self._settings.sales_readiness_timeout_seconds,
                 transport=self._transport,
+                follow_redirects=False,
+                trust_env=False,
             ) as client:
                 response = client.get(url, headers=headers)
+                if response.status_code == 401 and time() >= token.expires_at:
+                    # Ordinary acquisition already ignores expired entries and
+                    # preserves a newer generation obtained by another request.
+                    token = self._token_provider.get_token(correlation_id)
+                    headers["Authorization"] = f"Bearer {token.bearer}"
+                    response = client.get(url, headers=headers)
         except AppError:
             raise
         except (httpx.TimeoutException, httpx.RequestError):

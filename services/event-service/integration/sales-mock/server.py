@@ -12,7 +12,6 @@ import jwt
 PORT = int(os.getenv("SALES_MOCK_PORT", "8080"))
 EXPECTED_AUDIENCE = os.getenv("SALES_MOCK_EXPECTED_AUDIENCE", "ticketera-internal")
 EXPECTED_ISSUER = os.getenv("SALES_MOCK_EXPECTED_ISSUER", "ticketera-integration")
-SERVICE_TOKEN = os.getenv("SALES_MOCK_SERVICE_TOKEN", "integration-service-token")
 JWKS_URL = os.getenv("SALES_MOCK_JWKS_URL", "")
 DEFAULT_READY = os.getenv("SALES_MOCK_DEFAULT_READY", "true").lower() == "true"
 
@@ -50,10 +49,6 @@ def _validate_service_auth(handler: BaseHTTPRequestHandler) -> tuple[bool, str]:
     token = _bearer(handler)
     if not token:
         return False, "missing_bearer"
-    # Integration shortcut: accept configured static token.
-    if token == SERVICE_TOKEN:
-        return True, "static"
-    # Optional strict mode: validate JWT via JWKS
     if JWKS_URL:
         try:
             jwk_client = jwt.PyJWKClient(JWKS_URL, cache_jwk_set=True, lifespan=30)
@@ -71,7 +66,7 @@ def _validate_service_auth(handler: BaseHTTPRequestHandler) -> tuple[bool, str]:
             role_set = set(roles) if isinstance(roles, list) else set()
             if isinstance(role, str):
                 role_set.add(role)
-            if "SERVICE" not in role_set:
+            if "SERVICE" not in role_set or claims["sub"] != "event-service":
                 return False, "missing_service_role"
             return True, "jwt"
         except Exception:

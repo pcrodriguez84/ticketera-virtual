@@ -1,0 +1,205 @@
+name: etapa1-${IDENTITY_B6_RUN_ID:?}
+
+x-b6: &b6 ./services/identity-service/integration/compose.yaml
+x-volume: &ram
+  driver: local
+  driver_opts: {type: tmpfs, device: tmpfs, o: 'size=2m,uid=10001,gid=10001,mode=0755'}
+x-event: &event
+  image: etapa1-event:${IDENTITY_B6_RUN_ID:?}
+  networks: [isolated]
+x-sales: &sales
+  image: etapa1-sales:${IDENTITY_B6_RUN_ID:?}
+  networks: [isolated]
+x-event-db: &event-db
+  EVENT_SERVICE_ENVIRONMENT: test
+  EVENT_SERVICE_DATABASE_URL: postgresql+psycopg://event_app:${EVENT_APP:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+x-sales-db: &sales-db
+  SALES_SERVICE_ENVIRONMENT: test
+  SALES_SERVICE_DATABASE_URL: postgresql+psycopg://sales_app:${SALES_APP:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+x-amqp: &amqp amqp://outbox:${BROKER_PASSWORD:?}@rabbitmq:5672/%2F
+x-sales-amqp: &sales-amqp amqp://sales-consumer:${SALES_BROKER_PASSWORD:?}@rabbitmq:5672/%2F
+x-migrated: &migrated
+  grants: {condition: service_completed_successfully}
+  identity: {condition: service_healthy}
+x-apis: &apis
+  event-service: {condition: service_healthy}
+  sales-service: {condition: service_healthy}
+x-probe: &probe
+  interval: 3s
+  timeout: 5s
+  retries: 40
+
+services:
+  prepare:
+    extends: {file: *b6, service: prepare}
+  postgres-integration:
+    extends: {file: *b6, service: postgres-integration}
+    pull_policy: missing
+  setup:
+    extends: {file: *b6, service: setup}
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      postgres-integration: {condition: service_healthy}
+  identity:
+    extends: {file: *b6, service: identity}
+    build:
+      context: ./services/identity-service
+      dockerfile: ../sales-service/integration/etapa-g/identity.Dockerfile
+    environment:
+      IDENTITY_SERVICE_INTERNAL_TOKEN_TTL_SECONDS: '120'
+      IDENTITY_SERVICE_INTERNAL_CLIENTS: '{"event-service":{"clientSecret":"${EVENT_SECRET:?}"},"sales-service":{"clientSecret":"${SALES_SECRET:?}"}}'
+    depends_on:
+      grants: {condition: service_completed_successfully}
+  rabbitmq:
+    image: rabbitmq:4-management
+    networks: [isolated]
+    tmpfs: [/var/lib/rabbitmq]
+    environment:
+      RABBITMQ_DEFAULT_USER: outbox
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?}
+    healthcheck:
+      <<: *probe
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+  domains:
+    image: ${IDENTITY_B6_IMAGE:?}
+    networks: [isolated]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    environment:
+      PYTHONPATH: /opt/identity
+      IDENTITY_B6_RUN_ID: ${IDENTITY_B6_RUN_ID:?}
+      EVENT_MIGRATOR: ${EVENT_MIGRATOR:?}
+      EVENT_APP: ${EVENT_APP:?}
+      SALES_MIGRATOR: ${SALES_MIGRATOR:?}
+      SALES_APP: ${SALES_APP:?}
+    volumes: [admin:/run/identity-admin:ro, ./integration/etapa-1/database.py:/jobs/database.py:ro]
+    command: [python, /jobs/database.py]
+  event-migrate:
+    <<: *event
+    environment:
+      EVENT_SERVICE_ENVIRONMENT: test
+      EVENT_SERVICE_DATABASE_URL: postgresql+psycopg://event_migrator:${EVENT_MIGRATOR:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+    depends_on: {domains: {condition: service_completed_successfully}}
+    command: [alembic, upgrade, head]
+  sales-migrate:
+    <<: *sales
+    environment:
+      SALES_SERVICE_ENVIRONMENT: test
+      SALES_SERVICE_DATABASE_URL: postgresql+psycopg://sales_migrator:${SALES_MIGRATOR:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+    depends_on: {domains: {condition: service_completed_successfully}}
+    command: [alembic, upgrade, head]
+  grants:
+    image: postgres:17
+    networks: [isolated]
+    depends_on:
+      event-migrate: {condition: service_completed_successfully}
+      sales-migrate: {condition: service_completed_successfully}
+    environment:
+      PGHOST: postgres-integration
+      PGDATABASE: identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+      EVENT_MIGRATOR: ${EVENT_MIGRATOR:?}
+      SALES_MIGRATOR: ${SALES_MIGRATOR:?}
+    volumes: [./integration/etapa-1/grants.sh:/jobs/grants.sh:ro]
+    command: [bash, /jobs/grants.sh]
+  topology:
+    <<: *event
+    depends_on: {rabbitmq: {condition: service_healthy}}
+    environment:
+      AMQP_URL: *amqp
+      AMQP_MANAGEMENT_URL: http://rabbitmq:15672/api
+      BROKER_USERNAME: outbox
+      BROKER_PASSWORD: ${BROKER_PASSWORD:?}
+      SALES_BROKER_PASSWORD: ${SALES_BROKER_PASSWORD:?}
+    volumes: [./integration/etapa-1/topology.py:/jobs/topology.py:ro]
+    command: [python, /jobs/topology.py]
+  event-service:
+    <<: *event
+    build: ./services/event-service
+    depends_on: *migrated
+    environment:
+      <<: *event-db
+      EVENT_SERVICE_IDENTITY_BASE_URL: http://identity:8001
+      EVENT_SERVICE_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
+      EVENT_SERVICE_SALES_BASE_URL: http://sales-service:8000
+      EVENT_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP: 'true'
+      EVENT_SERVICE_INTERNAL_CLIENT_SECRET: ${EVENT_SECRET:?}
+    healthcheck:
+      <<: *probe
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/events',timeout=3)"]
+  sales-service:
+    <<: *sales
+    build: ./services/sales-service
+    depends_on: *migrated
+    environment:
+      <<: *sales-db
+      SALES_SERVICE_IDENTITY_BASE_URL: http://identity:8001
+      SALES_SERVICE_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
+      SALES_SERVICE_EVENT_SERVICE_BASE_URL: http://event-service:8000
+      SALES_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP: 'true'
+      SALES_SERVICE_INTERNAL_CLIENT_SECRET: ${SALES_SECRET:?}
+      SALES_SERVICE_PAYMENT_SIMULATION_APPROVE: 'true'
+    healthcheck:
+      <<: *probe
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=3)"]
+  web:
+    image: etapa1-web:${IDENTITY_B6_RUN_ID:?}
+    build: ./services/web
+    networks: [isolated, frontend]
+    depends_on: *apis
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+  outbox:
+    <<: *event
+    depends_on:
+      <<: *apis
+      topology: {condition: service_completed_successfully}
+    environment:
+      <<: *event-db
+      EVENT_SERVICE_RABBITMQ_URL: *amqp
+      EVENT_SERVICE_RABBITMQ_MANDATORY: 'true'
+    command: [python, -m, app.workers.outbox_worker]
+  sales-consumer:
+    <<: *sales
+    depends_on:
+      grants: {condition: service_completed_successfully}
+      topology: {condition: service_completed_successfully}
+    environment:
+      <<: *sales-db
+      SALES_SERVICE_RABBITMQ_URL: *sales-amqp
+      SALES_SERVICE_RABBITMQ_QUEUE: sales.event-published
+      SALES_SERVICE_CONSUMER_MAX_ATTEMPTS: '3'
+    command: [python, -m, app.workers.event_published_consumer]
+    healthcheck:
+      <<: *probe
+      test: [CMD, python, -m, app.workers.event_published_consumer, --healthcheck]
+  expiration:
+    <<: *sales
+    depends_on: *apis
+    environment: *sales-db
+    command: [python, -m, app.worker]
+  smoke:
+    <<: *sales
+    profiles: [smoke]
+    environment:
+      <<: *sales-db
+      AMQP_URL: *amqp
+    volumes:
+      - ./integration/etapa-1/smoke.py:/jobs/smoke.py:ro
+      - ./services/sales-service/integration/etapa-g/scripts/prepare_users.py:/jobs/prepare_users.py:ro
+    command: [python, /jobs/smoke.py]
+  organizer:
+    image: ${IDENTITY_B6_IMAGE:?}
+    profiles: [smoke]
+    networks: [isolated]
+    environment: {PYTHONPATH: /opt/identity}
+    volumes: [testing:/run/identity-testing:ro, ./integration/etapa-1/organizer.py:/jobs/organizer.py:ro]
+    command: [python, /jobs/organizer.py]
+
+networks:
+  isolated: {internal: true}
+  frontend: {driver: bridge}
+volumes:
+  admin: *ram
+  application: *ram
+  testing: *ram
+  keys: *ram

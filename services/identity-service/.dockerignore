@@ -1,0 +1,16 @@
+*
+!Dockerfile
+!pyproject.toml
+!alembic.ini
+!app/
+!app/**
+!migrations/
+!migrations/**
+!integration/
+!integration/**
+**/__pycache__
+**/*.pyc
+**/.env
+**/*.pem
+**/*.key
+**/.pytest_cache

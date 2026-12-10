@@ -1,34 +1,85 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="EVENT_SERVICE_", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="EVENT_SERVICE_", extra="ignore", hide_input_in_errors=True
+    )
 
     service_name: str = "event-service"
     environment: Literal["local", "test", "demo"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
-    database_url: str = (
-        "postgresql+psycopg://ticketera:ticketera@postgres:5432/ticketera"
+    database_url: str = Field(
+        default="postgresql+psycopg://ticketera:ticketera@postgres:5432/ticketera",
+        repr=False,
     )
     db_schema: str = "events"
 
     jwt_issuer: str = "ticketera-identity"
     jwt_user_audience: str = "ticketera-api"
     jwt_internal_audience: str = "ticketera-internal"
-    jwt_jwks_url: str = ""
-    jwt_jwks_timeout_seconds: float = 3.0
+    jwt_jwks_url: str = Field(default="", repr=False)
+    jwt_jwks_timeout_seconds: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     jwt_jwks_cache_ttl_seconds: int = 300
     jwt_algorithms: tuple[str, ...] = ("RS256",)
 
-    sales_base_url: str = "http://sales-service:8000"
-    sales_readiness_timeout_seconds: float = 3.0
-    service_token: str = ""
+    sales_base_url: str = Field(default="https://sales-service:8000", repr=False)
+    sales_readiness_timeout_seconds: float = Field(
+        default=3.0, gt=0, allow_inf_nan=False
+    )
+    identity_base_url: str = Field(default="", repr=False)
+    allow_insecure_internal_http: bool = False
+    internal_client_secret: SecretStr | None = Field(default=None, repr=False)
+    identity_token_timeout_seconds: float = Field(
+        default=3.0, gt=0, allow_inf_nan=False
+    )
 
-    rabbitmq_url: str = "amqp://guest:guest@rabbitmq:5672/%2F"
+    @model_validator(mode="after")
+    def validate_jwt_policy(self):
+        if self.jwt_algorithms != ("RS256",):
+            raise ValueError("Only RS256 is accepted")
+        if (
+            not all(
+                a.strip() for a in (self.jwt_user_audience, self.jwt_internal_audience)
+            )
+            or self.jwt_user_audience == self.jwt_internal_audience
+        ):
+            raise ValueError(
+                "User and internal audiences must be nonempty and distinct"
+            )
+        return self
+
+    def internal_url_allowed(self, url: str) -> bool:
+        if any(c.isspace() or ord(c) < 32 or c in "\\?#\x7f" for c in url):
+            return False
+        try:
+            parts = urlsplit(url)
+            _ = parts.port  # urlsplit defers port validation
+        except ValueError:
+            return False
+        return bool(
+            parts.hostname
+            and parts.username is None
+            and not parts.query
+            and not parts.fragment
+            and (
+                parts.scheme == "https"
+                or (
+                    parts.scheme == "http"
+                    and self.allow_insecure_internal_http
+                    and self.environment in ("local", "test")
+                )
+            )
+        )
+
+    rabbitmq_url: str = Field(
+        default="amqp://guest:guest@rabbitmq:5672/%2F", repr=False
+    )
     rabbitmq_exchange: str = "ticketera.events"
     rabbitmq_exchange_type: str = "topic"
     rabbitmq_routing_key: str = "event.published.v1"

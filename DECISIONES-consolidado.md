@@ -2,11 +2,21 @@
 
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
-**Última actualización:** 22/11/2026
-**Estado:** Documento vivo. Las ADR-001 a ADR-015 registran decisiones y propuestas de la planificación/infraestructura de la Etapa I, **pendientes de ratificación formal por los tres integrantes** salvo donde se indique verificación local. Se incorporan artefactos contract-first y OpenSpec para `etapa-1-core-ticketera`, y una implementación parcial de **Event Service** (Etapas 1–5, 6A y 6B) realizada en `feature/event-service` con asistencia de IA y revisión humana. Identity, Sales, integración JWKS real con Identity, integración RabbitMQ real/end-to-end de la topología de consumidores, recuperación de eventos PUBLISHED previos a Outbox y aprobación grupal de contratos permanecen pendientes.
+**Última actualización:** 10/12/2026
+**Estado de cierre documental (`integration/etapa-1`):** la [matriz de cumplimiento](docs/cumplimiento-etapa-1.md) registra la regresión verde de `180c2e7` y la validación integrada final en Ubuntu. La corrección del inspector de `prepare` reconoce la red nula de Docker y conserva las restricciones B6. Siguen pendientes la validación real específica de DLQ, la reproducción por los compañeros y la ratificación grupal de ADR y contratos. Los estados fechados de las decisiones se conservan como antecedentes.
 **Primera entrega:** 25/11/2026
 
 ## Propósito
+
+**P4B, bloque A (09/12, ejecutado y cerrado en el tercer intento):** proyecto Compose por corrida, sin puertos publicados, valida ADR-006 y ADR-022 juntos. B6 crea la base descartable y migra Identity; cada migrador administra exclusivamente su esquema de negocio y cada runtime recibe DML sobre sus tablas. Identity custodia la RSA y emite contra credenciales distintas de Event y Sales. Se reutilizan el runtime B6, los Dockerfiles de Etapa G/ES7 y sus contratos en vez de mocks. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6: evaluación de `has_sequence_privilege()` sobre índices (guarda por `relkind` en `CASE`), `UPDATE` heredado sobre `pg_catalog.pg_settings` por `PUBLIC` (revocado solo en la base efímera) y clasificación como ajenos de los TOAST de tablas Identity (atribución por OID). Ninguna corrección debilitó una guarda. [Evidencia completa y comandos](integration/etapa-1/README.md).
+
+**P4B, bloque B (09/12, implementado y validado en Ubuntu, cambios sin commit):** Sales consume `event.published.v1` desde `sales.event-published`, cola durable enlazada al exchange existente. La migración `0004_event_inbox` agrega solo `sales.inbox_messages` y `sales.published_events`. Inbox y proyección se confirman en una transacción; el ACK es posterior al commit; duplicados por `messageId` no repiten efectos y versiones iguales/anteriores no retroceden la proyección. Reintentos transitorios limitados evitan requeue infinito y los fallos terminales llegan a `sales.event-published.dlq`. El proceso `sales-consumer` tiene credencial RabbitMQ propia de solo consumo y sonda de disponibilidad. REST sigue siendo autoritativo para inventario/reserva/compra. **La corrida real `etapa1-097dc21845bab49433dea0dcc57a4aaf` comprobó construcción, migraciones, aprovisionamiento, operación conjunta, persistencia/deduplicación y smoke REST/asíncrono; la validación específica de DLQ queda pendiente.** Decisión detallada y evidencia: ADR-023.
+
+**Relación con Tópicos II.** Microservicios con límites explícitos: Identity (autenticación), Event (metadatos y publicación) y Sales (inventario, reservas y compras), con arquitectura hexagonal dentro de cada uno. Aislamiento de datos (DDD): esquemas y credenciales separados por dominio, sin acceso cruzado a tablas. Contract First: los tres servicios se integran con los contratos OpenAPI ya acordados. JWT RS256 con JWKS real: clave privada exclusivamente en Identity; emisión de tokens internos con credenciales independientes y TTL 120 s. Comunicación síncrona REST: Event consulta readiness de Sales antes de publicar y Sales consulta Event internamente. Comunicación asíncrona: RabbitMQ con exchange `ticketera.events` y colas durable de observación y Sales. Outbox: Event registra `event.published.v1` en la misma transacción que el cambio de estado; el worker lo publica con `mandatory=true` (semántica al menos una vez). Inbox: Sales deduplica por `messageId` y proyecta por `eventId`/versión con ACK posterior al commit. Idempotencia: `Idempotency-Key` en reserva y compra, más Inbox en mensajería; ninguna reentrega duplica efectos. Consistencia eventual: la proyección local no reemplaza la validación REST ni el control transaccional de stock.
+
+**Cierre técnico C1 (09/12/2026, cambios sin commit):** se alinearon los OpenAPI de los GET internos Event/Sales con S51 (`503` si no hay JWKS/configuración utilizable) y S49 quedó limitado a rutas que autentican usuarios; `GET /v1/events/{id}/availability` permanece público incluso si recibe un bearer interno. Readiness sin inventario ya respondía y documentaba `200 ready=false`, sin cambio funcional. El alcance de ADMIN sobre inventario ajeno se conserva como comportamiento existente **pendiente de ratificación**, sin modificar autorización. Identity y Sales ya tenían logging HTTP de resultado/correlación/duración; se añadió el middleware mínimo equivalente en Event, con tres pruebas focalizadas aprobadas y sin registrar tokens. Se incorporaron `CONTRIBUTE.md` y un workflow GitHub Actions matricial con Ruff/pytest para los tres servicios; **CI no fue ejecutado localmente ni se declara exitoso**. Se reutiliza la evidencia Docker A/B `etapa1-097dc21845bab49433dea0dcc57a4aaf`, sin repetirla. Frontend previo a C2: prototipo estático HTML/CSS/JavaScript servido por Nginx, con datos ficticios y proxy exclusivo a `demo-api`. Solo Sales versiona `sales_service.egg-info`, con metadata de dependencias coherente; no se inició limpieza de artefactos.
+
+**Frontend mínimo C2 (implementado y validado funcionalmente el 09/12/2026):** se conserva el único `index.html` con CSS/JavaScript vanilla y Nginx, sin frameworks ni dependencias. El navegador consume Identity, Event y Sales por rutas same-origin `/api/{identity,event,sales}`, usa el JWT emitido por Identity y muestra gestión solo a `EVENT_OWNER`/`ADMIN`, sin sustituir la autorización del backend. Se verificó registro, sesión, catálogo, alta de DRAFT, inventario `GENERAL`, publicación, disponibilidad, reserva, pago simulado, compra `CONFIRMED` y dos tickets UUID. Como Sales no ofrece listado de compras, se conservan IDs en `localStorage` por usuario y se consulta `GET /v1/purchases/{id}`; el token permanece en `sessionStorage` y cerrar sesión lo elimina. Nginx bloquea rutas `/internal/`; solo `web` se conecta a la segunda red `frontend` y publica `127.0.0.1:${WEB_PORT}:80`, mientras PostgreSQL/RabbitMQ/APIs permanecen sin puertos de host. `run.sh organizer` reutiliza el fixture existente sin altas privilegiadas públicas. La decisión, corrección de red, límites y evidencia se detallan en ADR-024. Se reserva `#chatbot-etapa-2` vacío, sin iniciar Etapa II.
 
 Registrar **qué decidimos, por qué, qué alternativas consideramos y qué consecuencias tiene** cada elección. El objetivo es mantener un proceso de ingeniería trazable y justificable ante el docente.
 
@@ -28,6 +38,12 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Implementación Event Service:** en `feature/event-service` se registran commits `97515c6` (Etapas 1–3), `58c9e9e` (Etapa 4, JWT/JWKS), `100f1c2` (Etapa 5, publish + readiness Sales + token de servicio), `4fcf42b` (Etapa 6A, Transactional Outbox atómico) y `a650875` (Etapa 6B, worker Outbox + publisher RabbitMQ con resiliencia). No hay evidencia en este documento de auditoría independiente completa; los resultados se registran como ejecución reproducible en entorno de trabajo.
 - **Pendiente:** Identity/Sales reales, integración JWKS real con Identity, contrato definitivo de tokens internos, integración RabbitMQ real/end-to-end y topología Sales, idempotencia del consumidor, recuperación manual/auditada de eventos PUBLISHED previos a Outbox, integración Compose/CI, PR a `test` y aprobación grupal de contratos.
 
+## Antecedente del 08/12/2026: corte documental P0
+
+- **Integración:** Identity, Event y Sales integrados en `integration/etapa-1`; línea base de pruebas verificada (Event 114, Identity 889, Sales 221, Ruff correcto en los tres) y corrección de dependencias B6 registrada en `d7f6e61`.
+- **P0 — autenticación interna:** se registra ADR-022 (Alternativa B: credenciales individuales por microservicio y JWT interno de corta duración emitido por Identity), con actualizaciones coherentes en contratos, OpenAPI, specs, design y tasks. **Solo documentación**: sin código, migraciones, dependencias ni cambios de base de datos. Sujeta a ratificación grupal; no autoriza P1.
+- **Pendiente:** ratificación grupal de ADR-022 y del contrato de tokens internos; implementación P1+ de emisión/consumo, rotación de credenciales y pruebas de integración real.
+
 ## Antecedentes de infraestructura comprobados al 17/11/2026
 
 ### Implementado y verificado en el equipo del integrante 1
@@ -40,7 +56,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Se verificó el usuario no privilegiado **`vscode` (UID 1000)**, Python **3.12.16**, OpenCode **1.19.5** y OpenSpec **2.0.0** dentro del Dev Container. La imagen instala Node.js 24.
 - Desde `dev` se resolvieron los nombres `postgres` y `rabbitmq` mediante DNS de Docker y se establecieron conexiones TCP a **`postgres:5432`** y **`rabbitmq:5672`**.
 - `docker compose config --quiet` validó la configuración sin errores.
-- El proyecto se monta desde `/home/pablo/ticketera` a `/workspace`: **es el mismo contenido mediante bind mount, no una copia independiente**.
+- El proyecto se monta desde la carpeta del repositorio en el host a `/workspace`: **es el mismo contenido mediante bind mount, no una copia independiente**. La ruta del host es local a cada integrante y no forma parte del procedimiento reproducible.
 - La API demostrativa puede consultarse desde Windows mediante la redirección NAT del anfitrión a Ubuntu, por ejemplo `http://localhost:8000/health` (comprobación realizada en una etapa previa).
 - El Dev Container original, creado de forma independiente, fue sustituido en el flujo de VS Code por el servicio `dev` de Compose; la existencia o limpieza del contenedor anterior no se ha verificado.
 
@@ -207,6 +223,19 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Verificaciones manuales registradas (17/11).** `docker compose config --quiet`, `docker compose ps`, `git diff --check`, `git status`, versiones de herramientas, resolución DNS de servicios y conectividad TCP. Estas verificaciones **no sustituyen** pruebas automatizadas de negocio ni validan por sí solas el sistema completo. Un PR o una conexión TCP exitosa tampoco garantizan su funcionamiento.
 
+**Aplicación de ADR-010: reproducibilidad y aislamiento.** En B6 dos casos offline de Identity devolvían `invalid_contract`: el venv resolvía SQLAlchemy 2.1.10 y el runner exigía 2.1.9. Se corrigió el entorno, no el preflight ni las expectativas. Reproducir en un venv propio con Python 3.12: instalar `.[dev]` y luego `-r integration/docker/requirements.in` desde Identity. Así se reutilizan los pines de B6 sin duplicarlos; usar ese archivo como constraints (`-c`) falla con pip 26 por el extra `psycopg[binary]`. El cambio efectivo fue solo el pin de SQLAlchemy en el venv. `pip check`, el preflight de versiones y las 889 pruebas pasaron; no se ejecutó B6 real. `d7f6e61` documenta el diagnóstico y procedimiento en `services/identity-service/docs/{b6-integration,bitacora}.md`.
+
+**Validación por servicio (resultados reportados, no reejecutados aquí):**
+
+| Suite independiente | Base corregida | Última suite completa individual registrada | Fuente |
+|---|---:|---:|---|
+| Identity | 889 | 928 | `d29eacd`, `services/identity-service/docs/bitacora.md` |
+| Event | 114 | 172 | `services/event-service/integration/README.md`, P4A |
+| Sales | 221 | 288 | `17bdcf9`, `services/sales-service/docs/p3-autenticacion-interna.md` |
+| **Suma histórica** | **1224** | **1388** | **164 casos adicionales respecto de las bases individuales** |
+
+Estos resultados son las últimas suites completas individuales registradas, **no una regresión final de la versión actual**. Event y Sales usan dobles para controlar fallos y concurrencia, HTTP real en loopback contra pares simulados y PostgreSQL temporal real para los efectos transaccionales. Las fixtures requieren URL administrativa explícita y verifican la eliminación de las bases en `pg_database`, sin recurrir a la BD persistente. **Relación con Tópicos II:** separar prueba de componente, de adaptador y de sistema permite atribuir un fallo al entorno, al contrato o al negocio. La suma no es una corrida trilateral ni mide latencia, capacidad o rendimiento operativo. Evidencias posteriores complementarias: 71 pruebas focalizadas SALES-B (61 puras + 10 PostgreSQL), 3 de logging HTTP Event, integración E2E A/B con Inbox/deduplicación/replay de compra y recorrido manual C2 descrito en ADR-024.
+
 ## ADR-011 — Contratos API mediante Contract First
 
 **Estado:** Definida en la planificación; pendiente de aprobación grupal y de los contratos YAML definitivos.
@@ -235,25 +264,25 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Estado:** Definida en la planificación; pendiente de aprobación grupal, esquema de datos y TTL.
 
-**Decisión.** Sales Service usa bloqueo pesimista `SELECT ... FOR UPDATE` para asientos numerados, actualizaciones atómicas y condicionales para cupos de zonas, restricciones de integridad PostgreSQL, claves de idempotencia y reservas temporales con vencimiento.
+**Decisión.** Sales Service usa bloqueo pesimista `SELECT ... FOR UPDATE` para asientos numerados, actualizaciones atómicas y condicionales para cupos de zonas, restricciones de integridad PostgreSQL, claves de idempotencia y reservas temporales con vencimiento. La validación del evento se realiza por HTTP antes de abrir la transacción y sin sostener locks durante esa llamada. La idempotencia de reservas registra solo creaciones exitosas; la de compras persiste los resultados terminales aprobados.
 
 **Motivación.** Impedir doble venta y exceso de cupo aun con solicitudes concurrentes y reintentos.
 
 **Alternativas.** Solo bloqueo pesimista o solo control optimista de versiones.
 
-**Consecuencias.** Transacciones cortas, liberación transaccional de inventario, consumidores y endpoints seguros ante duplicados y tests de concurrencia; definir tiempo de reserva y mecanismo de expiración. No se sostienen locks de base durante el pago.
+**Consecuencias.** Transacciones cortas con aislamiento `READ COMMITTED`, liberación transaccional de inventario, consumidores y endpoints seguros ante duplicados y tests de concurrencia; definir tiempo de reserva y mecanismo de expiración. Las guardas de expiración usan `clock_timestamp()` para no aceptar una reserva vencida tras esperar un lock. No se sostienen locks de base durante el pago ni durante la validación HTTP de Event. Un fallo de creación de reserva no persiste idempotencia y el reintento reevalúa.
 
 ## ADR-014 — Pago simulado dentro de Sales Service
 
 **Estado:** Definida en la planificación; pendiente de aprobación grupal e implementación.
 
-**Decisión.** Simular aprobación/rechazo de pagos dentro de Sales Service; una aprobación válida confirma compra y emite ticket; un rechazo libera el inventario según la política de reservas.
+**Decisión.** Simular aprobación/rechazo de pagos dentro de Sales Service, de forma local y sin I/O externo; una aprobación válida confirma compra y emite ticket; un rechazo libera el inventario según la política de reservas. Los resultados terminales de compra se persisten para idempotencia.
 
 **Motivación.** Probar el flujo de venta completo sin pasarela externa ni cuarto microservicio.
 
 **Alternativas.** Confirmación de compra sin pago o integración sandbox con pasarela externa.
 
-**Consecuencias.** No se mueve dinero real; los resultados simulados se controlan desde el entorno de prueba, no mediante un parámetro modificable libremente por clientes; se verifica vigencia de reserva e idempotencia antes de confirmar.
+**Consecuencias.** No se mueve dinero real; los resultados simulados se controlan desde el entorno de prueba, no mediante un parámetro modificable libremente por clientes; se verifica vigencia de reserva e idempotencia antes de confirmar. Los resultados `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD` se reproducen exactamente en un reintento, sin repetir transiciones, liberaciones ni emisión de tickets.
 
 ## ADR-015 — Bitácora HTTP con middleware y logs JSON
 
@@ -281,6 +310,8 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Validación OpenSpec: se ejecutó `openspec validate etapa-1-core-ticketera` en `/workspace`; resultado observado: `Change 'etapa-1-core-ticketera' is valid`.
 
 **Consecuencias.** Los contratos pueden requerir ajustes tras revisión humana/grupal. Cualquier discrepancia entre contrato propuesto e implementación debe registrarse explícitamente (ver inconsistencias detectadas).
+
+**Aplicación de ADR-008/011/016 en P0–P3 (Tópicos II: SDD y contract-first).** Frente a inferir la interfaz desde cada servicio (Code First, ADR-011), `1e83d0c` vinculó la operación y los errores de los tres OpenAPI con `docs/contracts-etapa-1.md`, `proposal.md`, el diseño ID.8/ID.9 y los escenarios de `specs/authentication/spec.md` en `openspec/changes/etapa-1-core-ticketera/`. Esa base permitió implementar por separado y contrastar resultados: ID-AUTH-11/12 (S37–S45) → emisión/credenciales en P1; ID-AUTH-13 (S46–S51) → validación y autorización en P2/P3; ID-AUTH-14 (S52–S57) → caché y fallos en ambos consumidores. `tasks.md` registra ID-G.1–.5 documentales y .6 implementada; .7–.11 conservan evidencia parcial y siguen abiertas. Validar la spec comprueba su estructura; ni esa validación ni las casillas sustituyen la revisión de discrepancias, la ratificación o la prueba integral.
 
 ## ADR-017 — Desarrollo asistido por IA con alcance acotado y revisión humana
 
@@ -353,7 +384,143 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 
 **Consecuencias.** Existe evidencia de cierre técnico de integración aislada para Etapa 7, pero no certifica operación end-to-end con servicios reales ni cobertura de resiliencia completa. Los recursos efímeros deben limpiarse con `down -v --remove-orphans` sobre el proyecto de integración.
 
+## ADR-021 — Implementación del Sales Service: inventario, reservas y expiración (propuesta)
+
+**Estado:** Propuesta para revisión grupal; no ratificada por todo el equipo ni implementada en esta fase.
+
+**Decisión propuesta.** Para el Sales Service:
+
+- Inventario `GENERAL` por zona con contador `available`, decremento condicional atómico e invariante `0 <= available <= capacity`.
+- Inventario `NUMBERED` con una fila por asiento, bloqueo `FOR UPDATE` y restricción de unicidad.
+- Alta masiva de asientos por lotes dentro de una transacción.
+- Reservas `HELD` con TTL configurable (600 segundos como valor inicial propuesto) y expiración mediante worker periódico transaccional con `FOR UPDATE SKIP LOCKED`.
+- Validación de Event por HTTP antes de la transacción, sin locks durante la llamada; evento inexistente = `404 EVENT_NOT_FOUND`; timeout, respuesta inválida, `5xx` o fallo de autenticación interna = `503 EVENT_SERVICE_UNAVAILABLE`; sin mutación.
+- Idempotencia de reservas con alcance `(operación, customerId, clave)`: replay antes de Event, registro solo para creaciones exitosas y reevaluación tras fallos; misma clave con cuerpo distinto = `409 IDEMPOTENCY_KEY_REUSED`.
+- Idempotencia de compras con alcance equivalente y resultados terminales `201 CONFIRMED`, `409 PAYMENT_DECLINED`, `409 RESERVATION_EXPIRED` y `409 RESERVATION_NOT_HELD`; el replay reproduce el estado HTTP y cuerpo lógico original, sin repetir operaciones, y rehidrata el `correlationId` actual.
+- Pago rechazado: reserva `CANCELLED`, liberación de inventario y `409 PAYMENT_DECLINED`.
+- `ADMIN` reserva y compra solo con su propio `customerId`; no compra reservas ajenas. La consulta `GET /v1/purchases/{id}` de compras de otros clientes por `ADMIN` se mantiene conforme al contrato OpenAPI existente.
+- Tickets identificados por UUID, uno por unidad `GENERAL` o asiento `NUMBERED`; la cantidad de tickets coincide con la selección.
+- Transacciones con `READ COMMITTED` y guardas de expiración con `clock_timestamp()`; la transición, la compra, los tickets, la liberación de inventario y la idempotencia se confirman o revierten juntas.
+- Historial reconstruible desde reservas, compras y tickets; el asiento conserva solo su estado actual (`AVAILABLE`, `HELD`, `SOLD`). En Etapa I no se ejecuta purga automática; la política de retención queda pendiente.
+- Consumo de `event.published.v1` por Sales diferido en esta implementación; las reservas revalidan el evento por HTTP.
+
+**Motivación.** Evitar sobreventa, preservar trazabilidad y avanzar por fases sin modificar contratos de Event/Identity ni introducir el consumidor asíncrono antes de acordar su topología.
+
+**Alternativas.** Expiración perezosa sin worker; control solo optimista; tickets con numeración legible adicional; consumo RabbitMQ inmediato. Se desechan o difieren por complejidad, alcance o falta de ratificación.
+
+**Consecuencias.** Requiere pruebas de concurrencia e idempotencia sobre PostgreSQL real, incluyendo el replay exacto de los cuatro resultados terminales de compra y la no persistencia de reservas fallidas; el worker y el consumidor diferido deberán validarse en fases posteriores. La decisión queda sujeta a revisión grupal y a la ratificación del TTL y de la política de retención.
+
+## ADR-022 — Autenticación interna de microservicios con credenciales por servicio y JWT de corta duración emitidos por Identity
+
+**Estado:** Alternativa B propuesta en P0 (`1e83d0c`), implementada por servicio en P1–P3; **pendiente de ratificación formal por los tres integrantes y de validación integral**.
+
+**Contexto previo a P0.** Event y Sales se invocaban por rutas `/internal/v1/...`; la audiencia y el rol no distinguían qué servicio llamaba. El bearer estático por configuración y el script `issue_service_tokens.py`, que firmaba con la clave privada dentro de Identity, no resolvían la renovación ni la autorización por llamador.
+
+**Alternativas consideradas.**
+
+- **A) Token estático compartido por entorno (antecedente):** simple, pero sin identidad de llamador, con rotación manual y acoplamiento a un secreto de larga duración compartido.
+- **B) Credenciales individuales por microservicio + JWT interno de corta duración emitido por Identity (elegida):** separa secretos, permite identificar al emisor y mantiene verificación local por JWKS.
+- **C) mTLS o service mesh con identidades tipo SPIFFE:** más fuerte, pero excede la infraestructura y el alcance de la Etapa I.
+- **D) Introspección centralizada por request en Identity:** agrega latencia y convierte a Identity en dependencia en línea de cada llamada interna.
+- **E) Secreto simétrico compartido:** descartado por falta de separación de claves y de identidad de emisor.
+
+**Decisión (Alternativa B).**
+
+- Identity expone `POST /internal/v1/auth/service-token`, recibe `{clientId, clientSecret}` y responde `{accessToken, tokenType, expiresIn}`. No acepta el bearer de un usuario en esta ruta.
+- El token es un JWT RS256 firmado con la misma clave y publicado por el mismo JWKS que los tokens de usuario, con `iss=ticketera-identity`, `aud=ticketera-internal`, `sub=<clientId>`, `roles=["SERVICE"]`, `iat`, `exp` y `kid`. **No** se agrega `SERVICE` al enum ni a la base de roles de usuario y **no** se emite en login/registro.
+- **TTL propuesto: 120 segundos**, configurable con cota máxima y sin superar el máximo de usuario. La renovación se hace por caché en memoria con margen previo al vencimiento (propuesto 30 s).
+- **Credenciales independientes:** `event-service` y `sales-service` tienen `clientId`/`clientSecret` propios, provistos por entorno (`SecretStr`), nunca versionados ni registrados en logs. Un servicio solo puede obtener un token para su propio `clientId`; no hay impersonación.
+- **Autorización por emisor:** la audiencia compartida `ticketera-internal` no otorga acceso por sí sola. Cada endpoint interno valida además que el `sub` corresponda al llamador permitido (p. ej. Event acepta solo `sales-service` en `GET /internal/v1/events/{id}`; Sales acepta solo `event-service` en `GET /internal/v1/events/{id}/inventory-readiness`).
+- **Caché y renovación:** token por proceso en memoria, reutilización concurrente con lock (single-flight), timeout de emisión propuesto de 3 s y un único reintento ante 401 por token vencido. Sin persistencia en disco ni exposición en logs.
+- **Errores:** emisión con 401 (credenciales inválidas), 403 (cliente no habilitado), 422 (entrada inválida) y 503 (Identity no puede emitir por configuración/clave/caché). Consumidores internos: 401 (token ausente/inválido o token de usuario en ruta interna), 403 (emisor no autorizado para ese endpoint) y 503 (Identity/JWKS/configuración no disponible). Política fail-closed y sin mutación ante fallo.
+- **Transporte:** HTTPS/TLS fuera del entorno local aislado; dentro de la red de Compose local se permite HTTP solo como excepción de desarrollo.
+- **Sin migración de base de datos:** las credenciales de servicio se resuelven por configuración en P0/P1. Persistencia, rotación automática, revocación y mTLS quedan fuera de alcance.
+
+**Motivación.** Elimina el token eterno compartido y el uso de la clave privada fuera de Identity, permite identificar y autorizar al emisor por endpoint, conserva la verificación local por JWKS sin introspección por request y es compatible con los verificadores existentes (audiencia interna, rol `SERVICE`, `sub` string). El TTL corto reduce el impacto de una filtración.
+
+**Aplicación y validación de la alternativa B** (los parámetros implementados no se consideran por ello ratificados):
+
+1. **Identidad y mínimo privilegio (ADR-012/019).** P1 (`d29eacd`, `tests/test_service_tokens.py` de Identity) separó la emisión de servicio del login, sin acceso a persistencia. Solo Identity firma; `GET /.well-known/jwks.json` distribuye material público. `iss` identifica a Identity; `sub` identifica al llamador. Un JWT de usuario (`aud=ticketera-api`, sujeto UUID) no autoriza una llamada interna. La credencial se compara con `compare_digest`: un secreto incorrecto da 401 incluso para un cliente deshabilitado; solo tras autenticarlo corresponde 403. Secretos ausentes, de ejemplo o iguales entre clientes impiden emitir (503); errores y logs no revelan secreto ni bearer. Los consumidores propagan `X-Correlation-ID` para diagnóstico. **Tópicos II:** autenticación, autorización por recurso y trazabilidad sin exponer credenciales.
+2. **Adquisición perezosa y concurrencia.** P2/P3 obtienen el token solo cuando el adaptador necesita hacer el GET interno. Antes de guardarlo comprueban firma y claims, sujeto propio, tipo Bearer y `expiresIn = exp - iat` (máximo 120 s). Si quedan 30 s o menos, se renueva; si el recién emitido tampoco supera ese margen, falla sin bucle. Dentro de cada proceso, un solicitante hace la emisión y los concurrentes comparten su éxito o fallo con espera acotada; un fallo no bloquea futuras adquisiciones. No hay caché entre réplicas. El timeout HTTP de emisión (3 s por defecto) no limita el tiempo total de publicación o reserva. Solo un 401 **y** el vencimiento comprobado del token enviado permiten renovar y repetir una vez el GET; un rechazo tardío no descarta un token más nuevo. Ni un 403, ni otro 401, ni un segundo rechazo justifican otro intento. **Validación:** `test_identity_token_provider.py` en ambos servicios y pruebas de sus clientes HTTP (S52–S57). **Tópicos II:** control de concurrencia y contención de fallos; se reduce la dependencia en línea sin prometer disponibilidad si no hay token utilizable.
+3. **Errores según la frontera.** En una ruta interna, un token inválido da 401; uno válido con sujeto no permitido da 403. Sin clave JWKS utilizable, se deniega con 503; una clave pública válida en caché puede seguir sirviendo durante una caída. En la operación de publicación, Event distingue fallo de adquisición (`503 SERVICE_AUTH_UNAVAILABLE`), rechazo definitivo o indisponibilidad de Sales (`503 SALES_UNAVAILABLE`) e inventario no listo (`409 EVENT_NOT_READY`). Sales traduce el fallo de autenticación o de su dependencia Event a `503 EVENT_SERVICE_UNAVAILABLE`; solo un 404 efectivo del catálogo da `404 EVENT_NOT_FOUND`. No se transmite el detalle remoto ni se avanza el negocio. **Validación y Tópicos II:** pruebas de autorización, JWKS, publicación y reservas en `6675903`/`17bdcf9`; distinguir fallo de un actor, de infraestructura y de una precondición de dominio evita reintentos o mutaciones incorrectos.
+4. **Transporte y JWKS.** Un destino interno no es confiable solo por estar en la red. P2 restringe HTTP a desarrollo/pruebas; P3 exige además la opción explícita `SALES_SERVICE_ALLOW_INSECURE_INTERNAL_HTTP` en `local`/`test`, desactivada por defecto e ineficaz en `demo`. Sales verifica certificado y hostname y excluye proxies de entorno y redirecciones. Configurar solo `httpx` no bastaba: PyJWT usa `urllib` para JWKS. P3 endureció también ese transporte y rechaza cabeceras malformadas, `alg` distinto de RS256 o `kid` ausente/vacío **antes** de consultar JWKS. `test_jwks_cache.py` y `test_auth_jwt.py` de Sales verifican transporte y rechazo sin consulta. **Tópicos II:** defensa en profundidad en cada adaptador. Las pruebas de política no acreditan TLS entrante/saliente con certificados del despliegue.
+
+**Actualización P4A (Event, base `c3e98b2`).** Event permitía HTTP automáticamente en local/test y confiaba la descarga JWKS al transporte de PyJWT, independiente de la política HTTP de emisión/readiness. Tampoco rechazaba al configurar audiencias iguales o una lista de algoritmos ampliada. Mantener P2 dejaba políticas distintas para el mismo contrato; copiar el adaptador Sales completo o extraer una biblioteca común agregaba acoplamiento sin cambiar el requisito. Se decidió validar la configuración en Event y usar su dependencia HTTPX también para la descarga JWKS: sin proxy de entorno ni redirects y con verificación TLS. PyJWT conserva la selección y caché de claves. La excepción HTTP requiere opt-in en local/test. Se conserva la frontera hexagonal: el dominio y los puertos de publicación no conocen transporte ni credenciales.
+
+**Evidencia y límites P4A.** Los escenarios ID-AUTH-13/14 guían pruebas de rechazo antes de red, denegación sin mutación, renovación single-flight y replay limitado. Event: 109 focalizadas y 172 totales con PostgreSQL temporal eliminado, Ruff y pip check conformes (detalle en `services/event-service/integration/README.md`). Los harnesses HTTP aislados requieren configurar la excepción. La prueba de política no certifica el despliegue TLS; el 503 de S51 no figura en el OpenAPI del GET interno. Quedan pendientes la armonización contractual, ratificación grupal e integración de los tres servicios.
+
+**Antecedente de publicación (no ejecutado en P4A).** Antes de hacer público el repositorio, el responsable de integración ejecutó Gitleaks 8.24.3 sobre 40 commits (aprox. 2,05 MB). Revisó manualmente las cinco alertas `generic-api-key`: una referencia a una variable de código de Event y cuatro claves ficticias de idempotencia de Sales, todas falsos positivos. Verificó además la generación dinámica de claves RSA en pruebas de Identity. No se detectaron credenciales reales dentro del alcance del escaneo; esto no garantiza la ausencia absoluta de secretos.
+
+**Límites arquitectónicos preservados por P2/P3:**
+
+- **Puertos y adaptadores (ADR-005/006/009; Tópicos II: arquitectura hexagonal y DDD).** En lugar de pasar un bearer estático al negocio, Event y Sales definen cada uno su puerto `ServiceTokenProvider`; sus adaptadores de infraestructura resuelven HTTP, JWKS y caché. El ensamblado inyecta esas dependencias. Comparten contratos, no módulos de implementación, tablas ni claves privadas. Esto permite sustituir los pares por dobles en las pruebas, a costa de tener que contrastar dos políticas de seguridad que pueden divergir. Evidencia: diffs `6675903` y `17bdcf9`, `app/application/ports/`, adaptadores readiness/catálogo y `app/api/deps.py` de cada servicio.
+- **Idempotencia y transacción local (ADR-013/018/021; Tópicos II: consistencia bajo reintentos).** El replay autorizado de un evento ya publicado evita consultar readiness; para DRAFT, Event consulta antes de confirmar transición y outbox con la versión esperada. Ante fallo de autenticación P2 verifica que DRAFT, versión, `publishedAt` y outbox no cambian. Sales resuelve primero un replay de reserva exitosa; para una operación nueva consulta Event sin transacción de negocio activa ni locks. Si falla, no altera inventario, reservas ni idempotencia; un intento posterior puede reevaluar. P3 lo prueba con PostgreSQL temporal (`test_inventory_api.py`, `test_reservations_api.py`), incluso con Event indisponible durante el replay. Compras, tickets y expiración no adquieren dependencia de Identity/Event. El reintento del GET no repite una escritura distribuida.
+- **REST y hechos asíncronos (ADR-007/018/020; Tópicos II: EDA y Transactional Outbox).** Frente a usar solo REST o depender del mensaje para autorizar ventas, el GET responde por el estado actual; `event.published.v1` comunica un hecho ya confirmado. Publicación y outbox son atómicos en Event; el worker entrega al menos una vez, fuera de esa transacción. ADR-020 documenta el smoke con broker real y consumidor de prueba. P1–P3 modificaron la autenticación REST, no validaron RabbitMQ de extremo a extremo: siguen pendientes topología/bindings, consumidor Sales, deduplicación y pruebas reales de fallos/recuperación. No se garantiza entrega exactamente una vez.
+
+**Trazabilidad.** `docs/contracts-etapa-1.md` §2.1/§3/§7; `docs/api/identity-openapi.yaml` (`POST /internal/v1/auth/service-token`); spec `authentication` ID-AUTH-11..14 / S37..S57; `design.md` ID.9; `tasks.md` ID-G. **Pendiente de ratificación grupal.**
+
+## ADR-023 — Consumidor Sales con Inbox transaccional, proyección versionada y DLQ
+
+**Estado.** Implementado en el Bloque B sobre `722e1fc`, con cambios de trabajo sin commit. Probado de forma focalizada en el Dev Container y con bases PostgreSQL temporales eliminadas. **Integración real RabbitMQ/Docker Compose completada exitosamente en Ubuntu el 09/12/2026, corrida `etapa1-097dc21845bab49433dea0dcc57a4aaf`.** No modifica el contrato `event.published.v1`, los OpenAPI ni la evidencia histórica del Bloque A. La validación real específica de DLQ, la regresión general del Bloque C y la ratificación grupal permanecen pendientes.
+
+**Decisión.**
+
+1. **EDA y límites de comunicación.** Event publica un hecho ya confirmado mediante Outbox; Sales lo recibe de forma asíncrona y mantiene una proyección local. Las operaciones que exigen respuesta inmediata y estado autoritativo conservan REST: readiness antes de publicar, consulta de Event antes de inventario/reserva y reglas transaccionales de compra. El evento no es una orden de crear stock ni una autorización de venta.
+2. **Arquitectura hexagonal y proceso independiente.** `app.infrastructure.messaging` adapta RabbitMQ y JSON Schema; `app.application` contiene un DTO/puerto y el caso de uso que devuelve `APPLIED`, `DUPLICATE` o `STALE`; el repositorio SQLAlchemy implementa persistencia. `app.workers.event_published_consumer` ensambla un proceso separado de FastAPI y del Expiration Worker. No se introdujo Rabbit en el dominio ni en el lifespan HTTP.
+3. **Topología y mínimo privilegio.** Se conservan `ticketera.events` y `event.published.v1`. Se agregan la cola durable `sales.event-published`, el DLX direct durable `ticketera.sales.dead` y la DLQ durable `sales.event-published.dlq`. El job de topología aprovisiona `sales-consumer` con `configure='^$'`, `write='^$'` y lectura únicamente sobre su cola. Management no publica puertos al host. El consumidor no recibe secretos JWT ni la credencial del Outbox.
+4. **Aislamiento de datos.** La migración `0004_event_inbox` crea exclusivamente `sales.inbox_messages` (`messageId` único, `eventId`, `version`, payload y recepción) y `sales.published_events` (`eventId` único, versión y datos contractuales). No existen FKs ni consultas a `events`/`identity`; los grants de Inbox son `SELECT, INSERT` y los de proyección `SELECT, INSERT, UPDATE`. No se reutilizó `idempotency_keys`, cuya semántica pertenece a requests HTTP.
+5. **Inbox, idempotencia y consistencia eventual.** En un único `session.begin()`, Sales inserta Inbox con `ON CONFLICT DO NOTHING RETURNING`; solo un alta nueva ejecuta el UPSERT de proyección. El `DO UPDATE ... WHERE version < EXCLUDED.version` impide regresiones, incluso con otro `messageId`. Un duplicado no actualiza Inbox ni proyección. Un mensaje desactualizado nuevo deja constancia Inbox pero no altera datos recientes. Ambas escrituras se confirman o revierten juntas.
+6. **At-least-once y ACK.** `prefetch=1` y ACK manual ordenan el flujo del consumidor. `APPLIED`, `DUPLICATE` y `STALE` reciben ACK solo después del commit. Si el proceso cae entre commit y ACK, RabbitMQ reentrega y la Inbox evita repetir efectos: no se declara exactly-once ni transacción distribuida entre PostgreSQL y RabbitMQ.
+7. **Errores acotados y DLQ.** Se eligieron tres intentos configurables con backoff exponencial sobre la misma entrega, sin `nack(requeue=True)`, colas TTL ni republicación por el consumidor. Agotados los intentos, o ante contrato/metadatos inválidos o fallo permanente, `basic_reject(requeue=False)` envía a la DLQ. Esto evita ciclos infinitos y reduce permisos. La DLQ conserva mensajes para diagnóstico/reproceso manual; no se implementa replay automático.
+8. **Disponibilidad y smoke.** El consumidor verifica PostgreSQL y establece consumo AMQP antes de marcar readiness mediante heartbeat fresco en tmpfs; Compose depende de grants/topología y espera su sonda. El smoke captura el mensaje real antes de republicar exactamente los mismos bytes/propiedades. Un posterior `messageId` con versión anterior actúa como testigo FIFO: su Inbox prueba que el duplicado terminó, mientras una única Inbox original y versión/título/`updated_at` invariables prueban ausencia de efectos.
+
+**Alternativas descartadas.** Usar la proyección como autoridad reduciría una llamada REST pero debilitaría las invariantes ante retraso/reordenamiento. Reencolar indefinidamente puede producir tormentas y poison loops. Agregar retry queues/TTL y republicación aumentaría topología, permisos y casos de duplicación sin necesidad para Etapa I. Compartir el proceso API mezclaría ciclos de vida y disponibilidad. Leer tablas de Event o crear inventario desde el evento violaría la propiedad de datos y los contratos existentes.
+
+**Consecuencias y límites.** La proyección es eventualmente consistente y no reemplaza Event. Un crash reinicia el contador volátil de reintentos de la entrega; la deduplicación persistente sigue siendo la defensa contra efectos repetidos. La DLQ requiere diagnóstico y reprocesamiento manual; el smoke real ejecutado no inyectó mensajes inválidos ni agotó reintentos, por lo que su validación real específica sigue pendiente. El heartbeat acredita proceso/canal activo, no corrección de negocio; el smoke es la verificación funcional del flujo ejercitado. No se agregaron funcionalidades de Etapa II ni dependencias ajenas a Pika/JSON Schema.
+
+**Evidencia ejecutada en el Dev Container.** 61 pruebas de contrato/formatos, configuración, topología, ACK/reintentos/DLQ/health y 10 pruebas con PostgreSQL temporal de migraciones, atomicidad, dedupe concurrente y versiones, todas aprobadas; una advertencia heredada Starlette/HTTPX. No quedaron bases `sales_service_test_*`. Ruff check/format focalizado, pip check, `bash -n`, compilación Python, parseo/asserts de assets Compose, `openspec validate etapa-1-core-ticketera --strict` y `git diff --check` conformes.
+
+**Evidencia real en Ubuntu (09/12/2026).** Corrida `etapa1-097dc21845bab49433dea0dcc57a4aaf`. Se construyeron exitosamente las imágenes de Identity, Event y Sales; finalizaron migraciones y aprovisionamiento; quedaron operativos Identity, Event, Sales, RabbitMQ, PostgreSQL, Outbox Worker, Expiration Worker y Sales Consumer. Resultados: `PASS B6 isolation and tmpfs inspection`; `PASS availability, JWKS, customer registrations`; `PASS Sales persisted event.published.v1 and deduplicated repeated messageId`; `PASS DRAFT, real readiness before/after inventory, public PUBLISHED`; `PASS reservation, confirmed payment, replay and two persisted tickets`; `PASS outbox routed to etapa1.probe`. Compra de prueba: `1ef3fc4f-2834-4f3b-8298-159e642865f0`.
+
+**Incompatibilidad inicial entre corridas A/B y resolución.** La primera ejecución del Bloque B intentó limpiar una corrida anterior con `run down && run prepare && run validate && run up && run smoke`, pero Compose falló al interpolar `SALES_BROKER_PASSWORD`, ausente en el `run.env` generado durante el Bloque A; `run logs` fallaba por la misma causa. Compose interpola el modelo completo incluso para diagnóstico y limpieza. Se corrigió exclusivamente `integration/etapa-1/run.sh`: solo `logs` y `down` generan, cuando falta la variable, un valor aleatorio efímero que no se persiste ni se usa para conectarse a RabbitMQ. `validate`, `up` y `smoke` conservan la validación obligatoria, y `prepare` genera la credencial real independiente. Después de esa corrección se ejecutaron `run down`, un nuevo `prepare` y el resto del flujo hasta obtener la evidencia exitosa anterior, sin contraseñas fijas ni recursos ajenos.
+
+**Pendientes preservados al cierre histórico del Bloque B.** Regresión general del Bloque C; validación real específica de DLQ, no ejercitada por el smoke ejecutado; revisión de interfaz web, posteriormente completada en C2.4; ratificación grupal de contratos/ADR; deprecación de Pika `BlockingConnection`; contador volátil de reintentos que puede reiniciarse tras un crash; reprocesamiento manual de DLQ sin replay automático. Procedimiento y salida: [runbook](integration/etapa-1/README.md).
+
+**Trazabilidad.** `openspec/changes/etapa-1-core-ticketera/` (`proposal.md`, `design.md` SALES-B, `specs/event-publication-integration/spec.md`, `tasks.md` SALES-B); `docs/events/event.published.v1.schema.json`; ADR-005/006/007/013/018/020/021.
+
+## ADR-024 — Frontend académico same-origin, doble red y exposición loopback reproducible
+
+**Estado.** Implementado y verificado manualmente con servicios reales el 09/12/2026. Pendiente de ratificación grupal; la regresión final, la nueva CI y la reproducción desde cero por los compañeros no se dan por completadas.
+
+**Problema.** El mockup inicial usaba datos ficticios y `demo-api`. Para cerrar Etapa I se necesitaba un recorrido real de autenticación, publicación y compra sin sumar un framework frontend ni exponer las APIs, PostgreSQL o RabbitMQ al host. La primera integración conectó `web` únicamente a la red `isolated` (`internal: true`), por lo que el puerto publicado no resultó accesible desde Windows mediante el túnel SSH. Además, el puerto elegido debía permanecer estable entre comandos y terminales de una misma corrida.
+
+**Alternativas.** (a) SPA con framework y cadena de build; (b) publicar Identity, Event y Sales en puertos separados y configurar CORS; (c) mantener `web` solo en la red interna; (d) conectar `web` únicamente a una red externa, perdiendo acceso a las APIs; (e) conectar todos los servicios a una red bridge común; (f) HTML/CSS/JavaScript estático detrás de Nginx, con proxy same-origin y una segunda red solo para la entrada web. Se eligió (f) por ser el cambio mínimo que resolvía tanto el acceso como el aislamiento.
+
+**Decisión.**
+
+1. **Mockup funcional mínimo.** Conservar un único `services/web/index.html` con HTML/CSS/JavaScript vanilla, sin frameworks, bundler ni dependencias nuevas. Implementar registro, login/logout, catálogo, gestión de borrador/inventario `GENERAL`/publicación, reserva, pago simulado y consulta de compras/tickets. No iniciar Etapa II.
+2. **Nginx como proxy inverso same-origin.** Servir el estático y traducir `/api/identity/` → Identity, `/api/event/` → Event y `/api/sales/` → Sales. El navegador no elige hosts internos ni necesita CORS. Las rutas `/internal/` se rechazan con 404 en Nginx; esta barrera complementa, y no reemplaza, la autenticación de servicio.
+3. **Separación de redes.** Mantener `isolated` como bridge `internal: true` para microservicios, workers, PostgreSQL y RabbitMQ. Agregar `frontend` como bridge no interno conectado exclusivamente a `web`, que conserva también su acceso a `isolated`. Ningún otro servicio se conecta a `frontend`.
+4. **Única publicación loopback.** Publicar solamente `127.0.0.1:${WEB_PORT}:80` en Nginx. No publicar puertos de APIs, PostgreSQL, RabbitMQ ni Management. El túnel SSH es una alternativa para alcanzar ese loopback desde otro equipo, no un requisito de la arquitectura.
+5. **Puerto y recursos por corrida.** `run.sh prepare` usa `WEB_PORT=8081` por defecto, valida el rango y lo guarda junto con las credenciales efímeras en `run.env`; todos los comandos posteriores reutilizan ese valor. `inspect_run.py` comprueba ambas redes, que solo `web` esté en `frontend`, la ausencia de puertos internos y el binding loopback exacto antes de iniciar jobs. La limpieza conserva el proyecto aleatorio y los tags/recursos propios de la corrida.
+6. **JWT, roles y alta de organizador.** Identity emite JWT RS256; Event y Sales verifican y autorizan en backend. La interfaz solo adapta la visibilidad de controles a `EVENT_OWNER`/`ADMIN`. El alta pública sigue siendo `CUSTOMER`; `run organizer` asigna `EVENT_OWNER` a una cuenta registrada mediante el fixture de integración y exige un login nuevo. No se agregó un endpoint privilegiado público.
+7. **Tickets e historial mínimo.** Sales genera un UUID por ticket; la web los muestra sin reinterpretar su identidad. Como no existe listado de compras, conserva IDs por usuario en `localStorage` y recupera `GET /v1/purchases/{id}`; el JWT se mantiene en `sessionStorage` y se elimina al cerrar sesión.
+
+**Justificación.** La solución reutiliza los tres activos web existentes, evita dependencias y cambios contractuales, reduce la superficie publicada a un único origen y mantiene la autoridad de autenticación, autorización, stock e idempotencia en los servicios. Persistir el puerto con el identificador de corrida evita que `up`, `organizer`, `smoke`, `logs` o `down` dependan de una variable de shell recordada manualmente. Las guardas previas impiden iniciar una topología que debilite el aislamiento.
+
+**Consecuencias.** La corrección de red exigió recrear únicamente `web`, sin reconstruir microservicios ni eliminar PostgreSQL/RabbitMQ o sus datos. Después de esa recreación se obtuvo HTTP 200 y se completó el flujo manual. Las corridas nuevas deben preparar, validar y arrancar con el runbook; cambiar de puerto requiere una corrida nueva. `down` elimina ambas redes, contenedores, volúmenes, datos y tags propios, por lo que no debe ejecutarse para conservar evidencia. La inspección final de scripts se corrigió de forma estática y todavía debe ejercitarse en un arranque desde cero.
+
+**Limitaciones.** Frontend mínimo académico; solo inventario `GENERAL` tiene recorrido gráfico y no hay representación de asientos `NUMBERED`. El historial depende de IDs almacenados en ese navegador y recuperación por ID, no es una cuenta omnicanal ni un nuevo contrato. Los pagos son simulados; la infraestructura y los datos son efímeros; no se demostró gestión administrativa completa desde la interfaz. El almacenamiento de JWT en el navegador no constituye una solución endurecida para producción. No se validó en las computadoras de los compañeros ni se incorporó chatbot u otra función de Etapas II/III.
+
+**Evidencias.** El 09/12/2026, desde Windows mediante túnel SSH a Ubuntu y puerto 8081: HTTP 200 de Nginx; registro/login; asignación `EVENT_OWNER` mediante `run organizer`; evento **Fiesta de la Cerveza**; inventario `GENERAL` de 100; publicación/catálogo; comprador registrado; reserva y compra simulada de dos unidades; compra `CONFIRMED`; dos UUID de tickets diferentes; disponibilidad 98/100; compra y tickets visibles en **Mis entradas**. Se utilizaron los tres microservicios, PostgreSQL y RabbitMQ reales. La evidencia E2E A/B previa cubre Outbox, consumidor Sales, Inbox, proyección, deduplicación e idempotencia de compra; no se confunde con esta prueba manual ni con una regresión final.
+
+**Corrección CI al cierre.** GitHub Actions detectó dos E501 de Ruff en `services/identity-service/app/infrastructure/db/migration_online.py`. Se aplicó Ruff format solo a ese archivo y luego Ruff check sobre Identity, con resultado `All checks passed`. No se modificó la lógica de migración; la nueva ejecución de GitHub Actions permanece pendiente.
+
+**Trazabilidad.** `services/web/{index.html,nginx.conf,Dockerfile}`, `compose.integration.yaml`, `integration/etapa-1/{run.sh,inspect_run.py,README.md}`, ADR-010/012/013/015/021/022/023, C2/C3 de `tasks.md` y sección C2 de `design.md`.
+
 ## Bitácora de implementación y pruebas
+
+La bitácora específica de cambios documentales y verificación de entregables se encuentra en [`docs/bitacora-documentacion.md`](docs/bitacora-documentacion.md).
 
 ### Resultados reportados por ejecución del agente
 
@@ -438,7 +605,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Prueba real (PROBADO, 22/11/2026 hora argentina):** smoke E2E ejecutado en entorno controlado con resultado `ok: true`; Outbox `SENT`, `attempts: 1`, `last_error: null`; mensaje `event.published.v1` recibido con `deliveryMode: 2`. Evidencia corresponde a flujo básico en entorno aislado.
 - **Pendiente/no validado:** pruebas de fallos y recuperación (unroutable/nack/desconexión/restart broker/blocked connection/reclaim stale bajo fallas reales), integración con Identity/Sales reales, aprobación grupal de contratos, topología definitiva de consumidores Sales, idempotencia/dedupe en consumidor real y CI compartida.
 
-## Estado de Git / PR
+## Estado histórico de Git / PR en la rama de Event
 
 | Ítem | Estado observado / reportado |
 |---|---|
@@ -453,9 +620,9 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 ## Inconsistencias detectadas y limitaciones
 
 - **`ErrorResponse` en OpenAPI generado:** la implementación expone errores uniformes mediante handlers FastAPI (`app/core/errors.py`), pero el chequeo de contrato reportado indicó que `ErrorResponse` no aparece como componente en el OpenAPI generado por la app. Los contratos propuestos en `docs/api/*` sí contemplan esquemas de error; se requiere verificación/corrección de generación OpenAPI o alineación documental.
-- **Integración real parcial (aislada):** Etapa 7 validó el flujo básico con RabbitMQ existente en entorno aislado (`ok: true`, Outbox `SENT`, `attempts: 1`, `last_error: null`, `event.published.v1` recibido con `deliveryMode: 2`, 22/11/2026 hora argentina). Esto **no** equivale a integración end-to-end con Identity/Sales reales ni a cobertura de resiliencia completa.
-- **Pruebas de fallos/recuperación pendientes:** falta validar en broker real escenarios de unroutable/nack, desconexión/restart, blocked connection, reintentos/backoff bajo fallas, reclaim stale y comportamiento operativo ante caída de worker.
-- **Integración con servicios reales pendiente:** falta integración con Identity/JWKS real, Sales readiness real y consumidor Sales real con topología/bindings definitivos.
+- **Integración real Etapa I:** la Etapa 7 histórica fue parcial y con mocks; posteriormente P4B-A y SALES-B validaron en Ubuntu la corrida trilateral `etapa1-097dc21845bab49433dea0dcc57a4aaf`, con Identity/JWKS, readiness, consumidor Sales, topología y deduplicación reales. Esto no equivale a cobertura de resiliencia completa.
+- **Pruebas de fallos/recuperación pendientes:** falta validar en broker real escenarios de unroutable/nack, desconexión/restart, blocked connection, reintentos/backoff bajo fallas, reclaim stale y comportamiento operativo ante caída de worker. El smoke A/B tampoco ejercitó específicamente la DLQ.
+- **Integración con servicios reales:** resuelta para el flujo Etapa I mediante las corridas A/B documentadas; siguen pendientes la regresión general C3, la ratificación grupal y las pruebas de fallos específicas.
 - **Contratos pendientes de aprobación grupal:** OpenAPI/event schema/tokens internos siguen propuestos; no asumir aprobación por existir implementación o pruebas.
 - **Eventos PUBLISHED pre-Outbox:** no tienen fila en `events.outbox_messages` y no se recuperan automáticamente. Riesgo de inconsistencia de notificación hasta decisión grupal/runbook auditado.
 - **Semántica at-least-once:** posible duplicado si hay crash/timeout tras ACK de broker antes de `mark_sent` o por reclaim de PROCESSING stale. Consumidores deben dedupe por `messageId` y/o `(eventId,version)`.
@@ -464,19 +631,32 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - **Pruebas reportadas por agente:** los conteos de tests, Ruff y `pip check` se registran según ejecución reportada; este documento no reemplaza evidencia adjunta en PR/CI.
 - **DB local:** la migración sobre `ticketera` local fue reportada como limitada al esquema `events`; no se realizó auditoría exhaustiva independiente en este documento.
 - **`.env` local:** contiene credenciales de desarrollo local; no debe versionarse ni exponerse. Usar `.env.example`/plantillas sin secretos reales.
-- **Contrato de tokens internos pendiente:** `docs/api/identity-openapi.yaml` no define explícitamente formato/claims de tokens de servicio. La implementación asumió provisionalmente `aud=ticketera-internal`, rol `SERVICE` y `sub` string no vacío para servicios.
-- **Mapeo de errores JWKS:** la implementación distingue 401 (token inválido) y 503 (JWKS no disponible/configuración faltante); requiere confirmación grupal.
+- **Contrato interno:** en la etapa inicial de Event se asumían audiencia interna, `SERVICE` y un sujeto no vacío. P0 especificó emisión y claims; P2/P3 exigen además el sujeto permitido por ruta (ADR-022). Falta ratificación, no definición inicial.
+- **Mapeo de errores JWKS:** C1 alineó los OpenAPI internos con la implementación y S51: 401 para token inválido y 503 para JWKS/configuración no disponible. La ratificación grupal sigue pendiente.
 
-## Próximos pasos para la revisión y la implementación
+### Pendientes identificados al contrastar P2 y P3
+
+| Contrato o dependencia | Diferencia observada y revisión pendiente |
+|---|---|
+| `specs/authentication/spec.md`, S51 vs. `docs/api/{events,sales}-openapi.yaml` | **Resuelta en C1:** ambos GET internos documentan 503 con `ErrorResponse` cuando no hay JWKS/configuración utilizable; no se cambia el fallo cerrado ni se convierte en 401. Ratificación grupal pendiente. |
+| S49 y disponibilidad pública | **Resuelta en C1:** S49 se limita a rutas que autentican usuarios. `GET /v1/events/{id}/availability` permanece anónimo en Sales e ignora un bearer interno; no se agregó autenticación obligatoria. |
+| Spec `ticket-inventory` y permisos | **Pendiente:** «ADMIN propietario» y «dueño o ADMIN» no son equivalentes. C1 conserva el permiso actual de ADMIN sobre inventario ajeno y documenta la ambigüedad; no cambia contrato funcional ni autorización sin ratificación. |
+| Políticas de Event y Sales | P4A homogeneizó la excepción HTTP explícita, separación de audiencias/roles y transporte JWKS; C1 no reabre esa política. Ratificación grupal pendiente. |
+| Aprovisionamiento y TLS | Distribuir por entorno secretos distintos para cada par Identity–cliente; verificar certificados y TLS efectivo, incluida la entrada a los servicios. Las plantillas y pruebas locales no aprovisionan el despliegue. |
+| Harness de Etapa G e integración real | Limitación histórica de P3, posteriormente superada por P4B-A/SALES-B: la corrida Ubuntu documentada usó emisión/JWKS reales, readiness, consulta Event, publicación y consumo Sales. El harness histórico no se limpia en C1. |
+
+Fuentes del contraste: `services/event-service/integration/README.md` (P2), `services/sales-service/docs/p3-autenticacion-interna.md` (P3) y `tasks.md` ID-G. **Relación con Tópicos II:** la conformidad contractual se comprueba en ambos extremos; una prueba aislada puede demostrar el comportamiento de un receptor sin resolver una ambigüedad normativa del contrato compartido.
+
+## Próximos pasos registrados en la etapa histórica de Event
 
 1. **Revisión humana del código y docs:** revisar `DECISIONES-consolidado.md`, contratos propuestos, OpenSpec y `services/event-service/` antes de cualquier integración.
 2. **Aprobación grupal de contratos:** revisar y ratificar `docs/contracts-etapa-1.md`, OpenAPI YAML, `event.published.v1.schema.json` y formato de tokens internos; registrar acuerdo u objeciones en PR/reunión.
 3. **Alinear OpenAPI generado vs. contrato:** corregir/verificar componente `ErrorResponse` y discrepancias entre FastAPI/OpenAPI generado y contratos propuestos.
-4. **Seguridad interna/Identity real:** ratificar formato de tokens internos de microservicio (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna) e integrar JWKS real con Identity según ADR-012/ADR-019.
+4. **Seguridad interna/Identity real:** ratificar ADR-022 (credenciales por servicio y emisión de JWT interno de corta duración), el formato de tokens internos (`sub`, claim `SERVICE`/`roles`/`role`, `iss`, `aud` interna), la autorización por emisor y el mapeo de errores; integrar JWKS real con Identity según ADR-012/ADR-019/ADR-022.
 5. **Pruebas de fallos y recuperación (Etapa 7 complementaria):** validar en entorno controlado unroutable/nack, desconexiones, restart broker, blocked connection, reintentos/backoff, reclaim stale y recuperación de worker; documentar evidencia y ajustes.
-6. **Topología e integración Sales/Event real:** definir con Sales topología exchange/queue/binding, contrato interno, consumo real de `event.published.v1` e idempotencia/dedupe por `messageId`/`(eventId,version)`.
+6. **Topología e integración Sales/Event real:** resuelta posteriormente en SALES-B con cola/binding, consumo real e Inbox por `messageId` y control por `eventId`/`version`; evidencia en ADR-023. La DLQ específica sigue pendiente de prueba real.
 7. **PUBLISHED pre-Outbox:** definir decisión grupal/runbook manual auditado; no ejecutar recuperación automática.
-8. **Infra y CI:** integrar Event Service y worker Outbox a `compose.yaml` cuando corresponda; agregar GitHub Actions con Ruff/pytest/tests de integración/validación OpenAPI y smoke controlado si se acuerda.
+8. **Infra y CI:** C1 agregó GitHub Actions con Ruff/pytest para los tres servicios, aún sin ejecución CI observada. Integración Compose raíz, pruebas de integración CI y smoke controlado requieren decisión posterior; no se agregan ahora.
 9. **Siguiente etapa funcional:** tras cerrar resiliencia, integración real y aprobación contractual, avanzar con el siguiente incremento funcional del MVP según OpenSpec/tareas del equipo.
 10. **Proceso Git:** abrir PR desde `feature/event-service` a `test` con evidencia de pruebas, sin push/merge automático; no borrar historial.
 
@@ -490,6 +670,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Tres microservicios y límites DDD | Seleccionados en planificación; ratificación grupal pendiente | Equipo | 18/11/2026 (propuesta) | Identity, Event y Sales |
 | Python/FastAPI, tres esquemas, JWT, ventas y pago simulado | Definidos en planificación; ratificación pendiente | Equipo | 18/11/2026 (propuesta) | ADR-005, ADR-006, ADR-012 a ADR-014 |
 | Contratos OpenAPI y Contract First | Artefactos propuestos en repo; aprobación grupal pendiente | Equipo | 22/11/2026 (registro) | `docs/contracts-etapa-1.md`, `docs/api/*`, `docs/events/*` |
+| Sales Service: inventario, reservas, expiración y consumidor | Implementado y validado en integración Ubuntu A/B; ratificación grupal pendiente | Equipo | 09/12/2026 (actualización) | ADR-021/023; specs `ticket-inventory`, `ticket-purchasing` y `event-publication-integration`; alcance ADMIN sobre inventario ajeno aún pendiente |
 | OpenSpec `etapa-1-core-ticketera` | Artefactos presentes; validación CLI reportada OK | Equipo | 22/11/2026 (registro) | No implica aprobación grupal ni implementación completa |
 | Desarrollo asistido por IA | Aplicado con alcance acotado a Event Service | Equipo | 22/11/2026 (registro) | Revisión humana obligatoria antes de integración |
 | Event Service Etapas 1–3 | Implementación parcial en `feature/event-service` | Equipo | 22/11/2026 (registro) | Commit `97515c6`; pendiente PR/revisión |
@@ -499,15 +680,18 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 | Event Service Etapa 6B (worker Outbox + RabbitMQ) | Implementada; evidencia de integración real aislada en Etapa 7 | Equipo | 22/11/2026 (registro) | Commit `a650875`; 109 passed, 1 warning, 0 failed, 0 skipped; suite 3 corridas consecutivas sin fallos; PostgreSQL real en DBs temporales; RabbitMQ con mocks/fakes en unitarias |
 | Event Service Etapa 7 (integración aislada Docker/RabbitMQ) | Cierre técnico en entorno controlado; pendientes fallos/recuperación e integración real | Equipo | 22/11/2026 (registro) | Commit `f0cc154`; smoke real exitoso: `ok: true`, Outbox `SENT`, `attempts: 1`, `last_error: null`, `event.published.v1` recibido con `deliveryMode: 2`; PostgreSQL descartable + mocks Identity/Sales + RabbitMQ existente; sin modificar infraestructura compartida |
 | Tokens internos de microservicio | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | Definir `sub`, claim `SERVICE`/roles, `iss`, `aud` interna y emisión |
+| Autenticación interna de microservicios (ADR-022) | Alternativa B aprobada para P0 documental; ratificación grupal pendiente | Equipo | 08/12/2026 (propuesta) | Credenciales por servicio; JWT `ticketera-internal` TTL 120 s; autorización por emisor |
+| Emisión/consumo de tokens internos | Implementado por servicio e integrado en corrida real A/B; ratificación pendiente | Equipo | 09/12/2026 (actualización) | ADR-022; evidencia P4B-A; TLS de despliegue y acuerdos grupales no se dan por ratificados |
 | Tratamiento de errores JWKS | Propuesta pendiente de aprobación grupal | Equipo | 22/11/2026 (propuesta) | 401 token inválido; 503 JWKS no disponible/configuración faltante |
 | PUBLISHED pre-Outbox | Limitación conocida; recuperación automática descartada | Equipo | 22/11/2026 (registro) | Requiere decisión grupal/runbook manual auditado; no ejecutar backfill automático |
 | Semántica entrega Outbox 6B/7 | At-least-once validada en flujo básico; exactly-once no garantizada | Equipo | 22/11/2026 (registro) | Posibles duplicados tras ACK+fallo DB/reclaim; consumidor debe dedupe por `messageId`/`(eventId,version)` |
 | Caso A dependencia httpx/httpx2 | Corregido por revisión humana | Equipo | 22/11/2026 (registro) | `httpx>=0.28,<1.0`; pruebas post-cambio reportadas OK |
 | Caso B migración en DB local | Lección aprendida registrada | Equipo | 22/11/2026 (registro) | Sin autorización explícita previa; no usar DB compartida sin aprobación |
-| Evento asíncrono y RabbitMQ | Flujo básico validado en entorno aislado; integración real completa pendiente | Equipo | 22/11/2026 (registro) | `event.published.v1` publicado/consumido en smoke controlado (Etapa 7); faltan fallos/recuperación, topología definitiva Sales, consumidor real e idempotencia |
+| Evento asíncrono y RabbitMQ | Flujo Etapa I validado con consumidor Sales real en Ubuntu; ratificación y resiliencia específica pendientes | Equipo | 09/12/2026 (actualización) | ADR-023 y corrida A/B: topología, Inbox y dedupe; faltan validación real DLQ y escenarios de fallos/recuperación |
 | Saga y compensaciones | Pendiente de evaluación | Equipo | — | Solo si aparece una transacción distribuida que lo justifique |
-| Política de ramas, PR y merge | PR y CI propuestos; aplicación grupal por acordar | Equipo | — | `test` se usa como rama temporal de integración; no asumir protección de `main` |
-| TTL de reservas, estados de compra y roles privilegiados | Pendiente de detalle | Equipo | — | Resolver en `specs/` y `design.md` |
+| Política de ramas, PR y merge | Flujo documentado en CONTRIBUTE.md; corrección Ruff local conforme y nueva CI pendiente; aplicación grupal por acordar | Equipo | 10/12/2026 (actualización) | `test` será la base común tras el PR de Etapa I; no asumir protección de `main` |
+| Frontend same-origin, redes y loopback | Implementado y validado manualmente; ratificación grupal pendiente | Equipo | 09/12/2026 (evidencia) | ADR-024; HTML/CSS/JS, Nginx, redes `isolated`/`frontend`, `WEB_PORT=8081`, JWT/roles y tickets UUID |
+| TTL de reservas, estados de compra y roles privilegiados | Propuesta de detalle en specs de Sales; ratificación pendiente | Equipo | 02/12/2026 (propuesta) | TTL inicial 600 s configurable, worker de expiración, pago rechazado `CANCELLED`; ver ADR-021 |
 | Pruebas, métricas y logging | Parcial en Event Service; CI pendiente | Equipo | 22/11/2026 (registro) | pytest/Ruff/pip check reportados; falta CI compartida |
 | Protección de ramas y responsables de aprobación | Pendiente de configuración | Equipo | — | No hay verificación de reglas obligatorias en GitHub |
 
@@ -516,7 +700,7 @@ Criterios: (1) alineación con la consigna; (2) reproducibilidad para tres integ
 - Las ADR-001, ADR-003, ADR-004 y ADR-008 mantienen su contenido técnico esencial.
 - Las ADR-002, ADR-005, ADR-006, ADR-007, ADR-009 y ADR-010 precisan propuestas que el documento original dejaba abiertas. Se conservaron aquí las alternativas y advertencias históricas relevantes.
 - Las ADR-011 a ADR-015 son incorporaciones posteriores para la Etapa I.
-- Las ADR-016 a ADR-020 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service (Etapas 1–5, 6A, 6B y 7) y la propuesta de seguridad JWT/JWKS/auth interna; no reemplazan ni eliminan ADR previas.
+- Las ADR-016 a ADR-024 registran la práctica contract-first/SDD con OpenSpec, el uso acotado de IA, la implementación incremental de Event Service, Sales y autenticación interna, el consumidor RabbitMQ con Inbox y el frontend same-origin con doble red; no reemplazan ni eliminan ADR previas.
 - El `DECISIONES.md` anterior permanece recuperable en el historial de Git; esta consolidación **no elimina su evidencia histórica** ni representa una aprobación automática del grupo.
 
 ## Cómo mantener este documento

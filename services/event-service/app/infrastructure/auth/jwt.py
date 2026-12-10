@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -24,9 +25,37 @@ class TokenPrincipal:
     claims: dict[str, Any]
 
 
+class _TrustedKeySet(PyJWKClient):
+    def fetch_data(self):
+        # Use the same transport policy as readiness/emission; PyJWT's default
+        # urllib opener can inherit proxy settings. Only cache successful sets.
+        with httpx.Client(
+            trust_env=False, follow_redirects=False, verify=True
+        ) as client:
+            response = client.get(self.uri, timeout=self.timeout)
+            response.raise_for_status()
+            payload = response.json()
+        if not isinstance(payload, dict):
+            raise PyJWKClientError("Invalid JWKS response")
+        if self.jwk_set_cache is not None:
+            self.jwk_set_cache.put(payload)
+        self._last_successful_fetch = monotonic()
+        return payload
+
+    def get_signing_keys(self, refresh=False):
+        # Failure to load usable public keys is infrastructure failure. A
+        # missing kid *after* a successful lookup remains a token error.
+        try:
+            return super().get_signing_keys(refresh)
+        except Exception:
+            raise AppError(
+                503, "AUTH_UNAVAILABLE", "Authentication provider unavailable"
+            ) from None
+
+
 @lru_cache(maxsize=8)
 def _get_cached_jwk_client(jwks_url: str, lifespan: int, timeout: float) -> PyJWKClient:
-    return PyJWKClient(
+    return _TrustedKeySet(
         jwks_url,
         cache_jwk_set=True,
         lifespan=lifespan,
@@ -43,8 +72,11 @@ class JWKSClient:
         self._settings = settings
 
     def _get_client(self) -> PyJWKClient:
-        jwks_url = self._settings.jwt_jwks_url.strip()
-        if not jwks_url:
+        jwks_url = self._settings.jwt_jwks_url
+        if (
+            not self._settings.internal_url_allowed(jwks_url)
+            or self._settings.jwt_jwks_cache_ttl_seconds < 1
+        ):
             raise AppError(
                 status_code=503,
                 code="AUTH_UNAVAILABLE",
@@ -61,33 +93,22 @@ class JWKSClient:
             return self._get_client().get_signing_key_from_jwt(token)
         except AppError:
             raise
-        except PyJWKClientConnectionError as exc:
+        except (PyJWKClientConnectionError, httpx.HTTPError):
             raise AppError(
                 status_code=503,
                 code="AUTH_UNAVAILABLE",
                 message="Authentication provider unavailable",
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise AppError(
-                status_code=503,
-                code="AUTH_UNAVAILABLE",
-                message="Authentication provider unavailable",
-            ) from exc
-        except (PyJWKClientError, jwt.DecodeError) as exc:
-            # Unknown kid, malformed JWKS/JWT header, or invalid key material.
+            ) from None
+        except (PyJWKClientError, jwt.PyJWTError):
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Invalid token"
-            ) from exc
-        except jwt.PyJWTError as exc:
-            raise AppError(
-                status_code=401, code="UNAUTHORIZED", message="Invalid token"
-            ) from exc
-        except Exception as exc:  # fail closed
+            ) from None
+        except Exception:  # fail closed
             raise AppError(
                 status_code=503,
                 code="AUTH_UNAVAILABLE",
                 message="Authentication provider unavailable",
-            ) from exc
+            ) from None
 
 
 class JWTVerifier:
@@ -104,7 +125,26 @@ class JWTVerifier:
             )
 
         try:
+            header = jwt.get_unverified_header(token)
+            if (
+                header.get("alg") != "RS256"
+                or not isinstance(header.get("kid"), str)
+                or not header["kid"].strip()
+            ):
+                raise jwt.InvalidTokenError()
+        except (jwt.PyJWTError, ValueError, RecursionError):
+            raise AppError(401, "UNAUTHORIZED", "Invalid token") from None
+
+        try:
             signing_key = self._jwks_client.get_signing_key(token)
+        except AppError:
+            raise
+        except Exception:
+            raise AppError(
+                503, "AUTH_UNAVAILABLE", "Authentication provider unavailable"
+            ) from None
+
+        try:
             claims = jwt.decode(
                 token,
                 signing_key.key,
@@ -117,26 +157,21 @@ class JWTVerifier:
                     "verify_exp": True,
                     "verify_iss": True,
                     "verify_aud": True,
+                    "strict_aud": True,
                 },
             )
-        except AppError:
-            raise
-        except jwt.ExpiredSignatureError as exc:
+        except jwt.ExpiredSignatureError:
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Token expired"
-            ) from exc
-        except jwt.InvalidTokenError as exc:
+            ) from None
+        except Exception:  # fail closed
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Invalid token"
-            ) from exc
-        except Exception as exc:  # fail closed
-            raise AppError(
-                status_code=401, code="UNAUTHORIZED", message="Invalid token"
-            ) from exc
+            ) from None
 
         roles = self._extract_roles(claims)
-        subject = str(claims.get("sub", "")).strip()
-        if not subject:
+        subject = claims["sub"]
+        if not isinstance(subject, str) or not subject.strip():
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Invalid token"
             )
@@ -145,10 +180,10 @@ class JWTVerifier:
         if expected_audience == self._settings.jwt_user_audience:
             try:
                 user_id = UUID(subject)
-            except Exception as exc:
+            except ValueError:
                 raise AppError(
                     status_code=401, code="UNAUTHORIZED", message="Invalid token"
-                ) from exc
+                ) from None
 
         return TokenPrincipal(
             user_id=user_id,

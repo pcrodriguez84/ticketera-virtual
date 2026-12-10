@@ -95,7 +95,12 @@ def test_internal_event_requires_service_token(migrated_database, monkeypatch):
         )
         assert user_resp.status_code == 401
 
-        service_token = _token(private_pem, aud="ticketera-internal", roles=["SERVICE"])
+        service_token = _token(
+            private_pem,
+            aud="ticketera-internal",
+            roles=["SERVICE"],
+            sub="sales-service",
+        )
         ok = client.get(
             f"/internal/v1/events/{event_id}",
             headers={"Authorization": f"Bearer {service_token}"},

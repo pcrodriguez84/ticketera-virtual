@@ -10,169 +10,592 @@
       --card: #1a1f36;
       --accent: #6c5ce7;
       --text: #e8e9f3;
-      --muted: #9aa0b5;
+      --muted: #aab0c3;
       --ok: #2ecc71;
       --bad: #e74c3c;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
+      margin: 0;
+      padding: 1.5rem 1rem;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      min-height: 100vh;
-      padding: 2rem 1rem;
+      line-height: 1.45;
     }
-
+    header, main, footer { max-width: 1000px; margin: 0 auto; }
     header {
-      max-width: 960px;
-      margin: 0 auto 2rem;
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
       justify-content: space-between;
+      align-items: center;
       gap: 1rem;
+      margin-bottom: 1.5rem;
     }
-
-    h1 { font-size: 1.6rem; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 0; font-size: 1.7rem; }
     h1 span { color: var(--accent); }
-
-    .status {
-      font-size: 0.8rem;
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      color: var(--muted);
-    }
-
-    .dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--bad);
-    }
-
-    .dot.ok { background: var(--ok); }
-
-    main {
-      max-width: 960px;
-      margin: 0 auto;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-      gap: 1.2rem;
-    }
-
-    .card {
+    h2 { font-size: 1.25rem; }
+    h3 { font-size: 1rem; }
+    main { display: grid; gap: 1rem; }
+    .panel, .event-card, .purchase-card {
       background: var(--card);
-      border-radius: 12px;
-      padding: 1.2rem;
-      border: 1px solid transparent;
-      transition: transform 0.15s, border-color 0.15s;
+      border: 1px solid #2b3150;
+      border-radius: 10px;
+      padding: 1rem;
     }
-
-    .card:hover {
-      transform: translateY(-3px);
-      border-color: var(--accent);
-    }
-
-    .card h2 { font-size: 1.1rem; margin-bottom: 0.4rem; }
-
-    .card p {
-      color: var(--muted);
-      font-size: 0.875rem;
-      margin-bottom: 1rem;
-    }
-
-    .card .meta {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-bottom: 0.8rem;
-    }
-
-    .price { color: var(--text); font-weight: 600; }
-
-    button {
+    .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; }
+    label { display: block; margin-bottom: 0.7rem; font-size: 0.875rem; color: var(--muted); }
+    input, textarea {
+      display: block;
       width: 100%;
+      margin-top: 0.25rem;
+      padding: 0.55rem;
+      border: 1px solid #454d70;
+      border-radius: 6px;
+      background: #11162a;
+      color: var(--text);
+      font: inherit;
+    }
+    textarea { resize: vertical; }
+    button {
+      width: auto;
+      padding: 0.55rem 0.9rem;
+      border: 0;
+      border-radius: 6px;
       background: var(--accent);
       color: #fff;
-      border: 0;
-      border-radius: 8px;
-      padding: 0.6rem;
-      font-size: 0.875rem;
+      font: inherit;
       cursor: pointer;
     }
-
-    button:hover { filter: brightness(1.15); }
-
-    footer {
-      max-width: 960px;
-      margin: 2.5rem auto 0;
-      text-align: center;
-      font-size: 0.75rem;
-      color: var(--muted);
-    }
+    button.secondary { background: #454d70; }
+    button:disabled { cursor: wait; opacity: 0.6; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
+    .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .event-card p, .purchase-card p { color: var(--muted); }
+    .event-card .quantity { max-width: 7rem; }
+    .availability { min-height: 1.5rem; font-size: 0.9rem; }
+    .notice { padding: 0.75rem 1rem; border-radius: 6px; background: #173c36; }
+    .notice.error { background: #4b222c; }
+    .muted { color: var(--muted); }
+    .status { color: var(--muted); font-size: 0.875rem; }
+    .status.ok { color: var(--ok); }
+    .status.bad { color: var(--bad); }
+    ul { padding-left: 1.25rem; }
+    code { overflow-wrap: anywhere; }
+    footer { margin-top: 1.5rem; color: var(--muted); text-align: center; font-size: 0.8rem; }
   </style>
 </head>
 <body>
   <header>
     <h1>Ticketera <span>Virtual</span></h1>
-    <div class="status">
-      <span id="dot" class="dot"></span>
-      <span id="status-text">Comprobando API...</span>
-    </div>
+    <span id="api-status" class="status">Consultando catálogo...</span>
   </header>
 
-  <main id="events"></main>
+  <main>
+    <p id="message" class="notice" role="status" aria-live="polite" hidden></p>
 
-  <footer>Prototipo de demostración — sin pagos reales</footer>
+    <section class="panel" aria-labelledby="access-title">
+      <h2 id="access-title">Acceso</h2>
+      <div id="anonymous-session" class="columns">
+        <form id="login-form">
+          <h3>Iniciar sesión</h3>
+          <label>Email
+            <input name="email" type="email" autocomplete="email" required />
+          </label>
+          <label>Contraseña
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit">Ingresar</button>
+        </form>
+        <form id="register-form">
+          <h3>Registrar cliente</h3>
+          <label>Nombre
+            <input name="displayName" maxlength="120" autocomplete="name" required />
+          </label>
+          <label>Email
+            <input name="email" type="email" autocomplete="email" required />
+          </label>
+          <label>Contraseña (mínimo 8 caracteres)
+            <input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required />
+          </label>
+          <button type="submit">Registrarme</button>
+        </form>
+      </div>
+      <div id="authenticated-session" hidden>
+        <p id="session-user"></p>
+        <button id="logout-button" class="secondary" type="button">Cerrar sesión</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="catalog-title">
+      <div class="actions">
+        <h2 id="catalog-title">Eventos publicados</h2>
+        <button id="refresh-events" class="secondary" type="button">Actualizar</button>
+      </div>
+      <div id="events" class="events"></div>
+    </section>
+
+    <section id="checkout" class="panel" aria-labelledby="checkout-title" hidden>
+      <h2 id="checkout-title">Reserva y pago simulado</h2>
+      <p id="reservation-summary"></p>
+      <p class="muted">La reserva es temporal. La confirmación utiliza el pago simulado del servidor; no se solicitan datos de tarjeta.</p>
+      <button id="purchase-button" type="button">Confirmar compra</button>
+    </section>
+
+    <section id="tickets-section" class="panel" aria-labelledby="tickets-title" hidden>
+      <h2 id="tickets-title">Mis entradas</h2>
+      <p class="muted">Se consultan las compras guardadas en este navegador. También podés recuperar una compra propia por su ID.</p>
+      <form id="purchase-lookup-form" class="actions">
+        <label>ID de compra
+          <input name="purchaseId" required />
+        </label>
+        <button type="submit" class="secondary">Consultar compra</button>
+      </form>
+      <div id="tickets"></div>
+    </section>
+
+    <section id="organizer-section" class="panel" aria-labelledby="organizer-title" hidden>
+      <h2 id="organizer-title">Gestión de eventos</h2>
+      <p class="muted">Disponible para EVENT_OWNER o ADMIN. La demostración configura una única zona GENERAL con código GA.</p>
+      <form id="event-form">
+        <div class="fields">
+          <label>Título
+            <input name="title" minlength="3" maxlength="180" required />
+          </label>
+          <label>Inicio
+            <input name="startsAt" type="datetime-local" required />
+          </label>
+          <label>Fin
+            <input name="endsAt" type="datetime-local" required />
+          </label>
+          <label>Lugar
+            <input name="venueName" maxlength="160" required />
+          </label>
+          <label>Ciudad
+            <input name="city" maxlength="120" required />
+          </label>
+          <label>Dirección
+            <input name="address" maxlength="300" />
+          </label>
+        </div>
+        <label>Descripción
+          <textarea name="description" maxlength="5000" rows="3"></textarea>
+        </label>
+        <button type="submit">Crear borrador</button>
+      </form>
+      <div id="draft-tools" hidden>
+        <hr />
+        <p id="draft-summary"></p>
+        <form id="inventory-form" class="actions">
+          <label>Capacidad GENERAL
+            <input name="capacity" type="number" min="1" step="1" value="10" required />
+          </label>
+          <button type="submit" class="secondary">Configurar inventario</button>
+        </form>
+        <br />
+        <button id="publish-button" type="button" disabled>Publicar evento</button>
+      </div>
+    </section>
+
+    <!-- Etapa II: incorporar aquí el chatbot, sin cambiar el proxy de los servicios existentes. -->
+    <section id="chatbot-etapa-2" class="panel" hidden></section>
+  </main>
+
+  <footer>Demostración académica — pagos simulados, sin transacciones reales.</footer>
 
   <script>
-    const events = [
-      { name: "Recital de Rock", place: "Estadio Único, La Plata", date: "2026-12-05", price: 15000 },
-      { name: "Festival de Jazz", place: "Teatro Argentino", date: "2026-12-12", price: 9000 },
-      { name: "Obra de Teatro", place: "Sala 420", date: "2026-11-28", price: 6000 },
-      { name: "Stand Up", place: "Centro Cultural", date: "2026-12-20", price: 7500 }
-    ];
+    "use strict";
 
-    const money = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" });
+    const state = {
+      token: sessionStorage.getItem("ticketera.token") || "",
+      user: null,
+      events: [],
+      draft: null,
+      inventoryReady: false,
+      reservation: null,
+      reservationAttempt: null
+    };
+
+    const byId = (id) => document.getElementById(id);
+    const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+    const formatDate = (value) => new Date(value).toLocaleString("es-AR");
+    const canOrganize = () => state.user?.roles.some((role) => ["EVENT_OWNER", "ADMIN"].includes(role));
+    const canBuy = () => state.user?.roles.some((role) => ["CUSTOMER", "ADMIN"].includes(role));
+
+    function notify(text, error = false) {
+      const message = byId("message");
+      message.textContent = text;
+      message.className = error ? "notice error" : "notice";
+      message.hidden = false;
+    }
+
+    async function api(service, path, options = {}) {
+      const { method = "GET", body, headers = {}, auth = true } = options;
+      const requestHeaders = { Accept: "application/json", ...headers };
+      if (body !== undefined) requestHeaders["Content-Type"] = "application/json";
+      if (auth && state.token) requestHeaders.Authorization = `Bearer ${state.token}`;
+
+      let response;
+      try {
+        response = await fetch(`/api/${service}${path}`, {
+          method,
+          headers: requestHeaders,
+          body: body === undefined ? undefined : JSON.stringify(body)
+        });
+      } catch {
+        throw new Error("No se pudo conectar con el servicio.");
+      }
+
+      const data = response.status === 204 ? null : await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 401 && auth && state.token) clearSession();
+        const detail = data?.message || data?.detail;
+        throw new Error(typeof detail === "string" ? detail : `La solicitud falló (HTTP ${response.status}).`);
+      }
+      return data;
+    }
+
+    function renderSession() {
+      byId("anonymous-session").hidden = Boolean(state.user);
+      byId("authenticated-session").hidden = !state.user;
+      byId("organizer-section").hidden = !canOrganize();
+      byId("tickets-section").hidden = !state.user;
+      if (state.user) {
+        byId("session-user").textContent = `${state.user.displayName} — ${state.user.email} — roles: ${state.user.roles.join(", ")}`;
+      } else {
+        byId("session-user").textContent = "";
+        byId("tickets").textContent = "";
+      }
+      renderDraft();
+      renderCheckout();
+    }
+
+    function clearSession() {
+      sessionStorage.removeItem("ticketera.token");
+      state.token = "";
+      state.user = null;
+      state.draft = null;
+      state.inventoryReady = false;
+      state.reservation = null;
+      state.reservationAttempt = null;
+      renderSession();
+    }
+
+    function renderDraft() {
+      byId("draft-tools").hidden = !state.draft;
+      byId("publish-button").disabled = !state.inventoryReady;
+      if (state.draft) {
+        byId("draft-summary").textContent = `Borrador: ${state.draft.title} (${state.draft.id}). ${state.inventoryReady ? "Inventario listo para publicar." : "Configurá el inventario antes de publicar."}`;
+      } else {
+        byId("draft-summary").textContent = "";
+      }
+    }
+
+    function renderCheckout() {
+      byId("checkout").hidden = !state.reservation;
+      if (!state.reservation) return;
+      const { reservation } = state;
+      byId("reservation-summary").textContent = `Reserva ${reservation.id} — estado ${reservation.status} — vence ${formatDate(reservation.expiresAt)}.`;
+    }
 
     function renderEvents() {
-      document.getElementById("events").innerHTML = events.map((e) => `
-        <article class="card">
-          <h2>${e.name}</h2>
-          <p>${e.place}</p>
-          <div class="meta">
-            <span>${new Date(e.date + "T00:00:00").toLocaleDateString("es-AR")}</span>
-            <span class="price">${money.format(e.price)}</span>
+      if (!state.events.length) {
+        byId("events").innerHTML = '<p class="muted">No hay eventos publicados.</p>';
+        return;
+      }
+      byId("events").innerHTML = state.events.map((event) => `
+        <article class="event-card" data-event-id="${escapeHtml(event.id)}">
+          <h3>${escapeHtml(event.title)}</h3>
+          <p>${escapeHtml(event.venue.name)}, ${escapeHtml(event.venue.city)}<br />
+            ${escapeHtml(formatDate(event.startsAt))}<br />
+            ${escapeHtml(event.description || "Sin descripción")}</p>
+          <p class="availability" aria-live="polite">Disponibilidad sin consultar.</p>
+          <label class="quantity">Cantidad GENERAL
+            <input class="ticket-quantity" type="number" min="1" step="1" value="1" />
+          </label>
+          <div class="actions">
+            <button type="button" class="secondary" data-action="availability">Consultar disponibilidad</button>
+            <button type="button" data-action="reserve">Reservar</button>
           </div>
-          <button>Comprar entrada</button>
         </article>
       `).join("");
     }
 
-    async function checkApi() {
-      const dot = document.getElementById("dot");
-      const text = document.getElementById("status-text");
+    async function loadEvents() {
+      byId("api-status").textContent = "Consultando catálogo...";
+      byId("api-status").className = "status";
       try {
-        const res = await fetch("/api/health");
-        const data = await res.json();
-        if (data.status === "ok") {
-          dot.classList.add("ok");
-          text.textContent = "API conectada";
-          return;
-        }
-        throw new Error("estado desconocido");
-      } catch {
-        text.textContent = "API no disponible";
+        const data = await api("event", "/v1/events?page=1&pageSize=100", { auth: false });
+        state.events = data.items;
+        renderEvents();
+        byId("api-status").textContent = "Catálogo disponible";
+        byId("api-status").className = "status ok";
+      } catch (error) {
+        byId("api-status").textContent = "Catálogo no disponible";
+        byId("api-status").className = "status bad";
+        byId("events").innerHTML = `<p class="notice error">${escapeHtml(error.message)}</p>`;
+        throw error;
       }
     }
 
-    renderEvents();
-    checkApi();
+    async function showAvailability(eventId, card) {
+      const output = card.querySelector(".availability");
+      output.textContent = "Consultando...";
+      const data = await api("sales", `/v1/events/${encodeURIComponent(eventId)}/availability`, { auth: false });
+      const zones = data.zones.map((zone) => `${zone.code} (${zone.kind}): ${zone.available}/${zone.capacity}`);
+      output.textContent = zones.length ? zones.join(" · ") : "Sin inventario configurado.";
+      return data;
+    }
+
+    async function reserve(eventId, card) {
+      if (!state.user) throw new Error("Iniciá sesión como cliente para reservar.");
+      if (!canBuy()) throw new Error("El usuario actual no tiene rol CUSTOMER o ADMIN.");
+      const quantity = Number(card.querySelector(".ticket-quantity").value);
+      if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Ingresá una cantidad válida.");
+      const availability = await api("sales", `/v1/events/${encodeURIComponent(eventId)}/availability`, { auth: false });
+      const zone = availability.zones.find((item) => item.kind === "GENERAL");
+      if (!zone) throw new Error("Este evento no ofrece inventario GENERAL en la demostración.");
+      if (quantity > zone.available) throw new Error("La cantidad supera la disponibilidad informada.");
+
+      if (!state.reservationAttempt || state.reservationAttempt.eventId !== eventId ||
+          state.reservationAttempt.zoneCode !== zone.code || state.reservationAttempt.quantity !== quantity) {
+        state.reservationAttempt = { eventId, zoneCode: zone.code, quantity, key: crypto.randomUUID() };
+      }
+      const attempt = state.reservationAttempt;
+      const reservation = await api("sales", "/v1/reservations", {
+        method: "POST",
+        headers: { "Idempotency-Key": attempt.key },
+        body: { eventId, selections: [{ zoneCode: zone.code, quantity }] }
+      });
+      state.reservation = reservation;
+      state.reservation.purchaseKey = crypto.randomUUID();
+      state.reservationAttempt = null;
+      renderCheckout();
+      notify(`Reserva creada: ${reservation.id}. Confirmala antes de su vencimiento.`);
+      byId("checkout").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function savedPurchaseIds() {
+      if (!state.user) return [];
+      try {
+        const ids = JSON.parse(localStorage.getItem(`ticketera.purchases.${state.user.id}`) || "[]");
+        return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function savePurchaseId(id) {
+      const key = `ticketera.purchases.${state.user.id}`;
+      const ids = [id, ...savedPurchaseIds().filter((savedId) => savedId !== id)];
+      localStorage.setItem(key, JSON.stringify(ids));
+    }
+
+    async function loadTickets() {
+      if (!state.user) return;
+      const ids = savedPurchaseIds();
+      if (!ids.length) {
+        byId("tickets").innerHTML = '<p class="muted">Todavía no hay compras registradas en este navegador.</p>';
+        return;
+      }
+      byId("tickets").textContent = "Consultando compras...";
+      const purchases = await Promise.allSettled(ids.map((id) =>
+        api("sales", `/v1/purchases/${encodeURIComponent(id)}`)
+      ));
+      byId("tickets").innerHTML = purchases.map((result, index) => {
+        if (result.status === "rejected") {
+          return `<p class="notice error">No se pudo consultar la compra ${escapeHtml(ids[index])}: ${escapeHtml(result.reason.message)}</p>`;
+        }
+        const purchase = result.value;
+        return `<article class="purchase-card">
+          <h3>Compra ${escapeHtml(purchase.id)}</h3>
+          <p>${escapeHtml(purchase.status)} — ${escapeHtml(formatDate(purchase.createdAt))}</p>
+          <ul>${purchase.tickets.map((ticket) => `<li>Entrada <code>${escapeHtml(ticket.id)}</code><br />
+            Evento <code>${escapeHtml(ticket.eventId)}</code> — zona ${escapeHtml(ticket.zoneCode)}${ticket.seatCode ? ` — butaca ${escapeHtml(ticket.seatCode)}` : ""}</li>`).join("")}</ul>
+        </article>`;
+      }).join("");
+    }
+
+    function onSubmit(id, handler) {
+      byId(id).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = event.currentTarget.querySelector('button[type="submit"]');
+        button.disabled = true;
+        byId("message").hidden = true;
+        try {
+          await handler(new FormData(event.currentTarget), event.currentTarget);
+        } catch (error) {
+          notify(error.message, true);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+
+    async function onButton(button, handler) {
+      button.disabled = true;
+      byId("message").hidden = true;
+      try {
+        await handler();
+      } catch (error) {
+        notify(error.message, true);
+      } finally {
+        button.disabled = button.id === "publish-button" ? !state.inventoryReady : false;
+      }
+    }
+
+    onSubmit("register-form", async (values, form) => {
+      const body = Object.fromEntries(values.entries());
+      await api("identity", "/v1/auth/register", { method: "POST", body, auth: false });
+      byId("login-form").elements.email.value = body.email;
+      form.reset();
+      notify("Cliente registrado. Ahora podés iniciar sesión.");
+    });
+
+    onSubmit("login-form", async (values, form) => {
+      const login = await api("identity", "/v1/auth/login", {
+        method: "POST",
+        body: Object.fromEntries(values.entries()),
+        auth: false
+      });
+      state.token = login.accessToken;
+      sessionStorage.setItem("ticketera.token", state.token);
+      state.user = await api("identity", "/v1/users/me");
+      state.reservation = null;
+      state.reservationAttempt = null;
+      renderSession();
+      form.reset();
+      notify(`Sesión iniciada como ${state.user.displayName}.`);
+      await loadTickets();
+    });
+
+    byId("logout-button").addEventListener("click", () => {
+      clearSession();
+      notify("Sesión cerrada.");
+    });
+
+    byId("refresh-events").addEventListener("click", (event) =>
+      onButton(event.currentTarget, async () => {
+        await loadEvents();
+        notify("Catálogo actualizado.");
+      })
+    );
+
+    byId("events").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button) return;
+      const card = button.closest(".event-card");
+      const eventId = card.dataset.eventId;
+      onButton(button, async () => {
+        if (button.dataset.action === "availability") {
+          await showAvailability(eventId, card);
+        } else {
+          await reserve(eventId, card);
+        }
+      });
+    });
+
+    byId("purchase-button").addEventListener("click", (event) =>
+      onButton(event.currentTarget, async () => {
+        if (!state.reservation) throw new Error("No hay una reserva activa en esta página.");
+        const reservation = state.reservation;
+        const purchase = await api("sales", "/v1/purchases", {
+          method: "POST",
+          headers: { "Idempotency-Key": reservation.purchaseKey },
+          body: { reservationId: reservation.id }
+        });
+        savePurchaseId(purchase.id);
+        state.reservation = null;
+        renderCheckout();
+        notify(`Compra confirmada: ${purchase.id}. Se emitieron ${purchase.tickets.length} entradas.`);
+        await loadTickets();
+        byId("tickets-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      })
+    );
+
+    onSubmit("purchase-lookup-form", async (values, form) => {
+      const id = values.get("purchaseId").trim();
+      await api("sales", `/v1/purchases/${encodeURIComponent(id)}`);
+      savePurchaseId(id);
+      form.reset();
+      await loadTickets();
+      notify("Compra consultada y agregada al listado de este navegador.");
+    });
+
+    onSubmit("event-form", async (values) => {
+      const address = values.get("address").trim();
+      const venue = { name: values.get("venueName"), city: values.get("city") };
+      if (address) venue.address = address;
+      state.draft = await api("event", "/v1/events", {
+        method: "POST",
+        body: {
+          title: values.get("title"),
+          description: values.get("description"),
+          startsAt: new Date(values.get("startsAt")).toISOString(),
+          endsAt: new Date(values.get("endsAt")).toISOString(),
+          venue
+        }
+      });
+      state.inventoryReady = false;
+      renderDraft();
+      notify(`Borrador creado: ${state.draft.id}. Configurá su inventario GENERAL.`);
+    });
+
+    onSubmit("inventory-form", async (values) => {
+      if (!state.draft) throw new Error("Primero creá un borrador.");
+      const inventory = await api("sales", `/v1/events/${encodeURIComponent(state.draft.id)}/inventory`, {
+        method: "PUT",
+        body: { zones: [{ code: "GA", name: "General", kind: "GENERAL", capacity: Number(values.get("capacity")) }] }
+      });
+      state.inventoryReady = inventory.ready === true;
+      renderDraft();
+      notify(state.inventoryReady ? "Inventario GENERAL configurado. El evento ya puede publicarse." : "Inventario guardado, pero todavía no está listo para publicar.");
+    });
+
+    byId("publish-button").addEventListener("click", (event) =>
+      onButton(event.currentTarget, async () => {
+        if (!state.draft || !state.inventoryReady) throw new Error("Configurá el inventario antes de publicar.");
+        const eventId = state.draft.id;
+        const published = await api("event", `/v1/events/${encodeURIComponent(eventId)}/publish`, { method: "POST" });
+        state.draft = null;
+        state.inventoryReady = false;
+        byId("event-form").reset();
+        byId("inventory-form").reset();
+        renderDraft();
+        await loadEvents();
+        notify(`Evento publicado: ${published.title}. Ya figura en el catálogo.`);
+      })
+    );
+
+    (async function init() {
+      renderSession();
+      if (state.token) {
+        try {
+          state.user = await api("identity", "/v1/users/me");
+          renderSession();
+        } catch {
+          clearSession();
+        }
+      }
+      try {
+        await loadEvents();
+      } catch {
+        // El estado de conexión y el detalle ya se muestran en el catálogo.
+      }
+      if (state.user) {
+        try {
+          await loadTickets();
+        } catch (error) {
+          notify(error.message, true);
+        }
+      }
+    })();
   </script>
 </body>
 </html>

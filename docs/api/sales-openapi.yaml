@@ -18,8 +18,10 @@ paths:
       tags:
       - Inventory
       summary: Configurar inventario del evento
-      description: Solo owner o ADMIN. Validar propiedad y DRAFT consultando Event por HTTP interno. Reemplazo idempotente
-        del inventario solo mientras evento DRAFT y sin reservas. El esquema sales es exclusivo del servicio.
+      description: 'Solo owner o ADMIN. Validar propiedad y DRAFT consultando Event por HTTP interno; evento
+        inexistente = 404 EVENT_NOT_FOUND, timeout o fallo de autenticación interna = 503 EVENT_SERVICE_UNAVAILABLE,
+        sin mutación. Reemplazo idempotente del inventario solo mientras evento DRAFT y sin reservas. La carga de
+        asientos numerados se realiza por lotes. El esquema sales es exclusivo del servicio.'
       operationId: putInventory
       security: &id004
       - bearerAuth: []
@@ -83,7 +85,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: Event no disponible
+          description: Event no disponible o fallo de autenticación interna
           content:
             application/json:
               schema:
@@ -111,9 +113,11 @@ paths:
       tags:
       - Reservations
       summary: Reservar entradas temporalmente
-      description: 'CUSTOMER o ADMIN. Validar PUBLISHED consultando Event por HTTP interno. Concurrencia: bloqueo
-        para asientos, actualización condicional para cupos. TTL propuesto: 10 minutos, pendiente de ratificación.
-        Reintentos idempotentes.'
+      description: 'CUSTOMER o ADMIN, operando solo con su propio customerId. Resolver el replay idempotente antes
+        de validar Event; solo se persisten reservas exitosas. Validar PUBLISHED consultando Event por HTTP interno;
+        inexistente = 404 EVENT_NOT_FOUND, timeout o fallo de autenticación interna = 503 EVENT_SERVICE_UNAVAILABLE.
+        Concurrencia: bloqueo para asientos, actualización condicional para cupos. TTL inicial propuesto: 600 segundos,
+        configurable y pendiente de ratificación; la expiración se libera mediante worker periódico.'
       operationId: createReservation
       security: *id004
       parameters:
@@ -146,7 +150,7 @@ paths:
         '409': *id007
         '422': *id008
         '503':
-          description: Event no disponible
+          description: Event no disponible o fallo de autenticación interna
           content:
             application/json:
               schema:
@@ -156,9 +160,11 @@ paths:
       tags:
       - Purchases
       summary: Confirmar compra desde reserva vigente
-      description: CUSTOMER o ADMIN. Pago simulado decidido por configuración del servidor/pruebas, nunca por campo
-        libre del cliente. Reintentos idempotentes; rechazo simulado = 409 PAYMENT_DECLINED, reserva liberada según
-        política.
+      description: 'CUSTOMER o ADMIN, solo con reserva propia; el ADMIN no compra reservas ajenas. Pago simulado
+        local decidido por configuración del servidor/pruebas, nunca por campo libre del cliente. Resultados terminales
+        idempotentes: 201 CONFIRMED, 409 PAYMENT_DECLINED, 409 RESERVATION_EXPIRED y 409 RESERVATION_NOT_HELD; el replay
+        reproduce el mismo estado HTTP y cuerpo lógico sin repetir operaciones. Un rechazo deja la reserva CANCELLED y
+        libera el inventario una sola vez.'
       operationId: createPurchase
       security: *id004
       parameters:
@@ -187,7 +193,7 @@ paths:
       tags:
       - Purchases
       summary: Consultar compra propia
-      description: Solo cliente propietario o ADMIN.
+      description: Solo cliente propietario o ADMIN. El ADMIN puede consultar compras de otros clientes conforme al contrato.
       operationId: getPurchase
       security: *id004
       parameters:
@@ -212,8 +218,9 @@ paths:
       tags:
       - Internal
       summary: Indicar si inventario está preparado para publicar
-      description: Solo Event con token de servicio aud=ticketera-internal. No devuelve disponibilidad vendible,
-        solo readiness.
+      description: Solo Event con token de servicio aud=ticketera-internal y `sub=event-service` (ADR-022,
+        propuesta). No devuelve disponibilidad vendible, solo readiness. Si el evento no tiene inventario
+        configurado, responde 200 con ready=false y reasons; el 404 no se usa para ese caso.
       operationId: getInventoryReadiness
       security: *id004
       parameters:
@@ -229,6 +236,12 @@ paths:
         '401': *id005
         '403': *id006
         '404': *id003
+        '503':
+          description: JWKS o configuración de validación no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -442,6 +455,7 @@ components:
             $ref: '#/components/schemas/Ticket'
     Ticket:
       type: object
+      description: Ticket emitido. En Etapa I el campo id (UUID) es el identificador único; no se agrega número legible.
       required:
       - id
       - eventId

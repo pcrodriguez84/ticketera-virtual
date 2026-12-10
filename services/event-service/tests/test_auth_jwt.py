@@ -1,4 +1,6 @@
+import json
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 from uuid import uuid4
 
 import jwt
@@ -10,7 +12,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_db_session, get_jwt_verifier
 from app.core.config import get_settings
-from app.infrastructure.auth.jwt import JWTVerifier
+from app.core.errors import AppError
+from app.infrastructure.auth.jwt import JWTVerifier, clear_jwks_cache
 from app.main import app
 
 
@@ -37,12 +40,29 @@ class StaticJWKSClient:
     def get_signing_key(self, token: str):
         header = jwt.get_unverified_header(token)
         if header.get("kid") != "test-kid":
-            raise Exception("unknown kid")
+            raise AppError(401, "UNAUTHORIZED", "Invalid token")
 
         class Key:
             key = self._public_pem
 
         return Key()
+
+
+@pytest.mark.parametrize("case", ["malformed", "HS256", "missing-kid", "blank-kid"])
+def test_invalid_header_never_queries_jwks(rsa_keys, case):
+    jwks = Mock()
+    verifier = JWTVerifier(get_settings(), jwks_client=jwks)
+    if case == "malformed":
+        token = "invalid"
+    elif case == "HS256":
+        token = jwt.encode({}, b"x" * 32, algorithm=case, headers={"kid": "k"})
+    else:
+        headers = {} if case == "missing-kid" else {"kid": "  "}
+        token = jwt.encode({}, rsa_keys[0], algorithm="RS256", headers=headers)
+    with pytest.raises(AppError) as err:
+        verifier.verify(token, expected_audience="ticketera-api")
+    assert err.value.status_code == 401
+    jwks.get_signing_key.assert_not_called()
 
 
 @pytest.fixture
@@ -196,7 +216,7 @@ def test_jwks_failure_is_fail_closed(rsa_keys, monkeypatch):
         )
     app.dependency_overrides.clear()
     get_settings.cache_clear()
-    assert resp.status_code in (401, 503)
+    assert resp.status_code == 503
 
 
 def test_user_token_rejected_on_internal_endpoint(auth_client, rsa_keys):
@@ -205,12 +225,14 @@ def test_user_token_rejected_on_internal_endpoint(auth_client, rsa_keys):
     resp = auth_client.get(
         f"/internal/v1/events/{uuid4()}", headers={"Authorization": f"Bearer {token}"}
     )
-    assert resp.status_code in (401, 403)
+    assert resp.status_code == 401
 
 
 def test_service_token_allows_internal_endpoint(auth_client, rsa_keys):
     private_pem, _ = rsa_keys
-    token = make_token(private_pem, roles=["SERVICE"], aud="ticketera-internal")
+    token = make_token(
+        private_pem, roles=["SERVICE"], aud="ticketera-internal", sub="sales-service"
+    )
     resp = auth_client.get(
         f"/internal/v1/events/{uuid4()}", headers={"Authorization": f"Bearer {token}"}
     )
@@ -228,6 +250,25 @@ def test_missing_token_rejected(auth_client):
         },
     )
     assert resp.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("subject", "roles", "audience", "status"),
+    [
+        ("event-service", ["SERVICE"], "ticketera-internal", 403),
+        (" sales-service ", ["SERVICE"], "ticketera-internal", 403),
+        ("sales-service", ["ADMIN"], "ticketera-internal", 403),
+        ("sales-service", ["SERVICE"], ["ticketera-api", "ticketera-internal"], 401),
+    ],
+)
+def test_internal_authorization(
+    auth_client, rsa_keys, subject, roles, audience, status
+):
+    token = make_token(rsa_keys[0], sub=subject, roles=roles, aud=audience)
+    response = auth_client.get(
+        f"/internal/v1/events/{uuid4()}", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == status
 
 
 def test_other_owner_cannot_patch(auth_client, rsa_keys):
@@ -256,13 +297,20 @@ def test_other_owner_cannot_patch(auth_client, rsa_keys):
     assert resp.status_code == 403
 
 
-def test_unknown_kid_rejected_as_401(auth_client, rsa_keys):
-    private_pem, _ = rsa_keys
-    token = make_token(private_pem, roles=["EVENT_OWNER"], kid="wrong-kid")
-    resp = auth_client.get(
-        "/v1/events?mine=true", headers={"Authorization": f"Bearer {token}"}
+def test_unknown_kid_rejected_as_401(monkeypatch, rsa_keys):
+    private_pem, public_pem = rsa_keys
+    public_key = serialization.load_pem_public_key(public_pem)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(public_key))
+    monkeypatch.setattr(
+        "app.infrastructure.auth.jwt._TrustedKeySet.fetch_data",
+        lambda self: {"keys": [dict(jwk, kid="test-kid")]},
     )
-    assert resp.status_code == 401
+    monkeypatch.setenv("EVENT_SERVICE_JWT_JWKS_URL", "https://identity.test/jwks")
+    clear_jwks_cache()
+    token = make_token(private_pem, roles=["EVENT_OWNER"], kid="wrong-kid")
+    with pytest.raises(AppError) as err:
+        JWTVerifier(get_settings()).verify(token, expected_audience="ticketera-api")
+    assert err.value.status_code == 401
 
 
 def test_malformed_token_rejected_as_401(auth_client):

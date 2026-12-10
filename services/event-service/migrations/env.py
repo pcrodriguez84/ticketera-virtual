@@ -45,7 +45,8 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    from sqlalchemy import engine_from_config, pool, text
+    from sqlalchemy import engine_from_config, inspect, pool
+    from sqlalchemy.schema import CreateSchema
 
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
@@ -55,7 +56,8 @@ def run_migrations_online() -> None:
 
     schema = get_settings().db_schema
     with connectable.connect() as connection:
-        connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+        if not inspect(connection).has_schema(schema):
+            connection.execute(CreateSchema(schema, if_not_exists=True))
         connection.commit()
         context.configure(
             connection=connection,
