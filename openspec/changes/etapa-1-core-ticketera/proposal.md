@@ -1,6 +1,6 @@
 # Change: etapa-1-core-ticketera
 
-> **Estado:** propuesta alineada con decisiones 1–10 confirmadas en conversación; implementación y aprobación grupal en repositorio pendientes.  
+> **Estado:** change activo con el alcance Etapa I implementado y C2 validado funcionalmente; regresión final, nueva CI, reproducción cruzada y ratificación grupal pendientes. No archivado.
 >> **Base:** `README.md`, `DECISIONES-consolidado.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.
 > **Etapa:** I — Core (backend, APIs, autenticación, compra de tickets y mockups).
 
@@ -9,6 +9,10 @@
 > **Ampliación autenticación interna (08/12/2026):** ADR-022 propone credenciales individuales por microservicio y un JWT interno de corta duración emitido por Identity mediante `POST /internal/v1/auth/service-token`. Solo documentación P0; pendiente de ratificación grupal y sin autorización de implementación. Actualiza ID-AUTH-11..14, ID.9 e ID-G.
 >
 > **Ampliación Sales Bloque B (09/12/2026):** se incorpora el consumidor independiente de `event.published.v1`, con Inbox, proyección local, deduplicación, control de versiones y DLQ. No cambia el contrato JSON ni desplaza las validaciones REST de inventario, reserva y compra.
+>
+> **Cierre C2 (evidencia 09/12/2026):** el mockup HTML/CSS/JavaScript servido por Nginx consume las APIs reales por same-origin. Se verificó desde Windows mediante túnel SSH el flujo GENERAL completo, con JWT/rol organizador, compra `CONFIRMED`, dos tickets UUID y disponibilidad 98/100. La segunda red `frontend`, exclusiva de `web`, resolvió el acceso manteniendo los servicios internos aislados y solo Nginx publicado sobre loopback. Detalle en ADR-024 y el runbook.
+>
+> **Cierre documental C3 (10/12/2026):** se agregan matriz de cumplimiento, bitácora documental y procedimiento común para clonar/actualizar `test` después del PR, crear features y ejecutar una corrida efímera. `WEB_PORT=8081` queda persistido por corrida y la inspección previa contempla ambas redes. Estas correcciones se validan estáticamente; no se detiene el entorno actual ni se declara una ejecución limpia todavía.
 
 ## Why
 
@@ -23,6 +27,8 @@ La ticketera requiere un núcleo demostrable que permita administrar eventos y c
 - Exponer APIs HTTP documentadas con OpenAPI y definir al menos un contrato de evento asíncrono sobre RabbitMQ.
 - Registrar estado y duración de cada solicitud HTTP, incluidos fallos y denegaciones de autenticación.
 - Producir mockups, pruebas unitarias y pruebas de integración del camino crítico.
+- Servir el mockup mínimo con HTML/CSS/JavaScript y Nginx como proxy same-origin, publicando solo la web sobre loopback y manteniendo una red interna para servicios/datos.
+- Documentar una corrida reproducible por integrante, con credenciales efímeras, inicialización automática y recursos aislados por ejecución.
 
 ## Proposed Microservices and Boundaries
 
@@ -80,7 +86,7 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 - **Datos:** esquemas independientes y restricciones transaccionales dentro de PostgreSQL; cada servicio migra únicamente sus objetos.
 - **Contratos:** definir y versionar OpenAPI para endpoints HTTP y un esquema JSON para `event.published.v1`; agregar tests de contrato e integración.
 - **Seguridad:** JWT, controles por rol, autenticación interna, secretos vía variables de entorno y bitácora sin contraseñas/tokens.
-- **Documentación:** mockups, `DECISIONES.md` con nuevas ADR ratificadas, `CONTRIBUTE.md`, bitácora y pruebas de evidencia.
+- **Documentación:** mockups, `DECISIONES-consolidado.md` con ADR y ratificación pendiente explícita, `CONTRIBUTE.md`, `docs/bitacora-documentacion.md`, `docs/cumplimiento-etapa-1.md` y pruebas de evidencia.
 
 ## Out of Scope
 

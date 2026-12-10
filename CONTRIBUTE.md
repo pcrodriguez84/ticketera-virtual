@@ -9,8 +9,8 @@
 
 ## Flujo Git
 
-1. Actualizar la rama base acordada y crear una rama `feature/<descripcion-corta>` por incremento.
-2. No trabajar directamente sobre `main` ni hacer merges unilaterales.
+1. Actualizar la base común con `git switch test && git pull --ff-only origin test` y crear una rama `feature/<descripcion-corta>` por incremento. Hasta integrar el PR de Etapa I, la base de revisión de este cierre sigue siendo `integration/etapa-1`.
+2. No trabajar directamente sobre `main` o `test` ni hacer merges unilaterales.
 3. Revisar `git status` y `git diff` antes de cada commit; incluir solo archivos del alcance.
 4. Usar Conventional Commits (`feat`, `fix`, `docs`, `test`, `chore`, `ci`).
 5. Abrir un Pull Request hacia la rama de integración acordada. Describir alcance, contratos, pruebas ejecutadas, resultados y pendientes; distinguir evidencia local de integración real.
@@ -30,7 +30,7 @@
 - Antes de integrar un incremento completo, ejecutar la regresión definida para los servicios afectados; no omitir ni ocultar fallos o skips relevantes.
 - Finalizar con `git diff --check` y la validación OpenSpec estricta cuando corresponda.
 - Las pruebas PostgreSQL usan bases temporales aisladas y eliminables; nunca una base persistente sin autorización.
-- La integración Docker/RabbitMQ se ejecuta desde Ubuntu siguiendo `integration/etapa-1/README.md`, sin acceder al socket Docker desde el Dev Container ni tocar recursos ajenos.
+- La integración Docker/RabbitMQ se ejecuta desde un host Linux compatible siguiendo `integration/etapa-1/README.md`, sin acceder al socket Docker desde el Dev Container ni tocar recursos ajenos. Ubuntu Server 24.04 es el entorno verificado; otros sistemas requieren comprobación explícita.
 - No declarar que CI, Docker o una prueba pasaron si no se ejecutaron.
 
 El workflow `.github/workflows/ci.yml` ejecuta Ruff y pytest para Identity, Event y Sales. No reemplaza las pruebas reales de integración ni la revisión grupal.

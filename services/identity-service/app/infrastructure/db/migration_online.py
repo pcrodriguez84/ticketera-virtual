@@ -238,10 +238,15 @@ def _verify_destination(connection, transaction, target):
         raise OnlineMigrationError("Migration identity or schema mismatch")
 
     privileges = connection.execute(_PRIVILEGES_SQL).mappings().one()
-    for keys, expected in ((_REQUIRED_PRIVILEGES, True), (_FORBIDDEN_PRIVILEGES, False)):
+    for keys, expected in (
+        (_REQUIRED_PRIVILEGES, True),
+        (_FORBIDDEN_PRIVILEGES, False),
+    ):
         for key in keys:
             if privileges.get(key) is not expected:
-                raise OnlineMigrationError("Migration role privileges rejected", privilege=key)
+                raise OnlineMigrationError(
+                    "Migration role privileges rejected", privilege=key
+                )
 
     marker = _read_marker(connection, target)
     if (

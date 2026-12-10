@@ -208,7 +208,44 @@ No se introducen colas de retry, TTL ni republicación del consumidor: acotar lo
 
 `compose.integration.yaml` agrega `sales-consumer`, dependiente de migraciones/grants/topología, sin puertos y con solo DSN Sales y AMQP propio. Un archivo de heartbeat en tmpfs se actualiza mientras conexión/canal están activos; `python -m app.workers.event_published_consumer --healthcheck` exige frescura y el runner comprueba salud, no solo proceso vivo.
 
-Pruebas focalizadas: contrato y formatos; primera entrega; duplicado secuencial y concurrente; rollback entre Inbox/proyección y en commit; versión igual/anterior; orden commit→ACK; reintento recuperable y agotado; inválido/permanente a DLQ; migraciones y esquema configurable. El smoke captura el mensaje real en una cola temporal, espera Inbox/proyección, republica exactamente los mismos bytes/propiedades y publica después un `messageId` nuevo con versión anterior. Como el consumidor es FIFO con `prefetch=1`, observar la Inbox del testigo prueba que el duplicado anterior terminó; se verifica una sola Inbox original y proyección/version/timestamps sin regresión. La ejecución real Compose queda pendiente de Ubuntu y no se atribuye al Dev Container.
+Pruebas focalizadas: contrato y formatos; primera entrega; duplicado secuencial y concurrente; rollback entre Inbox/proyección y en commit; versión igual/anterior; orden commit→ACK; reintento recuperable y agotado; inválido/permanente a DLQ; migraciones y esquema configurable. El smoke captura el mensaje real en una cola temporal, espera Inbox/proyección, republica exactamente los mismos bytes/propiedades y publica después un `messageId` nuevo con versión anterior. Como el consumidor es FIFO con `prefetch=1`, observar la Inbox del testigo prueba que el duplicado anterior terminó; se verifica una sola Inbox original y proyección/version/timestamps sin regresión. La ejecución real Compose se completó posteriormente en Ubuntu el 09/12/2026, corrida `etapa1-097dc21845bab49433dea0dcc57a4aaf`; no se atribuye al Dev Container. El smoke verificó persistencia, deduplicación y no regresión de versión, pero no una caída commit/ACK ni DLQ real.
+
+---
+
+## C2/C3 — Frontend mínimo, exposición web y reproducción por corrida
+
+### C2.1 Decisiones de interfaz y proxy
+
+El entregable de mockup se materializa como un único `services/web/index.html` con HTML/CSS/JavaScript vanilla, sin framework, bundler ni nuevas dependencias. Nginx sirve ese archivo y concentra el acceso del navegador mediante proxy same-origin:
+
+| Origen del navegador | Destino interno | Alcance |
+|---|---|---|
+| `/api/identity/` | `identity:8001` | Registro, login, perfil/JWKS según el frontend; rutas internas bloqueadas |
+| `/api/event/` | `event-service:8000` | Catálogo, borradores y publicación |
+| `/api/sales/` | `sales-service:8000` | Inventario, disponibilidad, reservas, compras y tickets |
+
+Las ubicaciones `/api/*/internal/` devuelven 404. Esta restricción de Nginx no sustituye JWT interno ni autorización por emisor. El JWT de usuario se obtiene de Identity y se guarda en `sessionStorage`; los backends siguen verificando firma, claims y roles. La interfaz solo oculta/muestra controles para `EVENT_OWNER`/`ADMIN`. `run organizer` asigna ese rol a una cuenta registrada mediante el fixture de prueba y requiere un nuevo login; no se agregó alta privilegiada pública.
+
+Sales no ofrece listado de compras. Para no crear un contrato nuevo, la web guarda IDs por usuario en `localStorage`, consulta `GET /v1/purchases/{id}` y también permite recuperación manual por ID. Los tickets conservan los UUID emitidos por Sales. Esta aproximación no es un historial omnicanal.
+
+### C2.2 Redes, publicación y ciclo de vida
+
+Se conservan dos redes con responsabilidades distintas:
+
+- **`isolated`:** bridge `internal: true`; conecta APIs, workers, PostgreSQL, RabbitMQ y también `web` para alcanzar los upstream.
+- **`frontend`:** bridge no interno; conecta exclusivamente `web` y permite la publicación controlada.
+
+Solo `web` declara `127.0.0.1:${WEB_PORT}:80`. Identity, Event, Sales, PostgreSQL, RabbitMQ y Management no publican puertos. El túnel SSH es una forma opcional de acceder al loopback del host, no una dependencia del sistema.
+
+`run.sh prepare` valida y guarda `WEB_PORT` (8081 por defecto) en el `run.env` privado de la corrida. `validate`, `up`, `organizer`, `smoke`, `logs` y `down` cargan ese mismo archivo, por lo que el puerto y el identificador aleatorio permanecen estables entre terminales. Cambiar el puerto exige una corrida nueva. `inspect_run.py`, antes de iniciar cualquier job, inspecciona las dos redes y todos los contenedores creados: exige que solo `web` esté en `frontend`, prohíbe bindings en servicios internos y compara el binding web con loopback/puerto configurado. Las guardas B6 de volúmenes, secretos y contenedores se conservan.
+
+La limpieza usa el proyecto Compose aleatorio y los tags de la corrida; no adopta ni elimina recursos ajenos. `down` es destructivo para datos, redes, contenedores, volúmenes y configuración de esa ejecución. No se ejecutó durante este cierre.
+
+### C2.3 Verificación y límites
+
+El 09/12/2026 se validó desde Windows mediante túnel SSH a Ubuntu y puerto 8081: HTTP 200, registro/login, rol `EVENT_OWNER`, creación de Fiesta de la Cerveza, GENERAL 100, publicación/catálogo, registro de comprador, reserva/compra simulada de dos unidades, compra `CONFIRMED`, dos UUID distintos, disponibilidad 98/100 y consulta en Mis entradas. Los tres microservicios, PostgreSQL y RabbitMQ fueron reales. La corrección de red recreó únicamente `web` y no eliminó datos.
+
+La interfaz queda limitada a GENERAL, sin mapa NUMBERED ni gestión ADMIN completa. Pagos e infraestructura son simulados/efímeros según corresponda. La revisión final de `run.sh`/`inspect_run.py` es una corrección de compatibilidad estática: no se afirma todavía un nuevo arranque limpio ni reproducción en las computadoras de los compañeros. Regresión, CI y ratificación siguen en C3.
 
 ---
 

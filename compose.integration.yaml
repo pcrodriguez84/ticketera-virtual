@@ -141,6 +141,13 @@ services:
     healthcheck:
       <<: *probe
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=3)"]
+  web:
+    image: etapa1-web:${IDENTITY_B6_RUN_ID:?}
+    build: ./services/web
+    networks: [isolated, frontend]
+    depends_on: *apis
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
   outbox:
     <<: *event
     depends_on:
@@ -190,6 +197,7 @@ services:
 
 networks:
   isolated: {internal: true}
+  frontend: {driver: bridge}
 volumes:
   admin: *ram
   application: *ram

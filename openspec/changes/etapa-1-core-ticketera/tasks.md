@@ -270,7 +270,7 @@ No acredita aprovisionamiento, TLS de despliegue, revisión grupal ni integraci�
 
 **Incompatibilidad resuelta antes del éxito:** el `run.env` de una corrida del Bloque A no contenía `SALES_BROKER_PASSWORD`; Compose lo exigía incluso para `logs`/`down`. `run.sh` genera ahora un valor aleatorio efímero solo para esas acciones cuando falta, sin persistirlo ni usarlo para AMQP. La validación de arranque sigue siendo obligatoria y `prepare` crea la credencial real. La posterior secuencia `run down && run prepare && run validate && run up && run smoke` completó la integración exitosa registrada.
 
-**Pendientes:** regresión general del Bloque C; validación real específica de DLQ (el smoke no la ejercitó); revisión de interfaz web; ratificación grupal; deprecación de Pika `BlockingConnection`; contador volátil de reintentos y reprocesamiento manual de DLQ.
+**Pendientes al cierre histórico SALES-B:** regresión general del Bloque C; validación real específica de DLQ (el smoke no la ejercitó); revisión de interfaz web, posteriormente completada en C2.4; ratificación grupal; deprecación de Pika `BlockingConnection`; contador volátil de reintentos y reprocesamiento manual de DLQ.
 
 ---
 
@@ -286,3 +286,41 @@ No acredita aprovisionamiento, TLS de despliegue, revisión grupal ni integraci�
 - [x] C1.6 Actualizar decisiones/tareas y referencias actuales obsoletas; ejecutar únicamente OpenSpec estricto y `git diff --check` final. Mantener pendientes C2/C3, DLQ real, ratificación, Pika y límites de retry/DLQ.
 
 **Validación C1 real:** tres pruebas focalizadas de logging Event aprobadas y Ruff conforme sobre Python modificado; `openspec validate etapa-1-core-ticketera --strict` válido y `git diff --check` conforme. No se ejecutaron suites generales, Docker, smoke E2E ni GitHub Actions. El change permanece activo.
+
+---
+
+## Integración Etapa I — Bloque C2: frontend mínimo funcional
+
+> Base `integration/etapa-1`, HEAD `2841100`. Se reutilizan únicamente los tres archivos existentes de `services/web`, sin frameworks ni dependencias frontend. No se repiten suites de backend ni el smoke E2E y no se archiva el change.
+
+- [x] C2.1 Sustituir los datos ficticios por llamadas same-origin a Identity, Event y Sales; cubrir registro, login/logout con JWT real, catálogo, gestión de evento/inventario/publicación para roles autorizados, disponibilidad, reserva, pago simulado y consulta de tickets. Priorizar `GENERAL` y reservar un contenedor vacío para el chatbot de Etapa II sin implementarlo.
+- [x] C2.2 Configurar Nginx como proxy de los tres servicios, integrar la web al Compose aislado con único puerto publicado sobre loopback y conservar PostgreSQL/RabbitMQ/APIs sin publicar. Reutilizar `organizer.py` mediante una acción de `run.sh`, sin credenciales fijas. Corrección posterior: red bridge `frontend` exclusiva de `web`, manteniendo `isolated` interna.
+- [x] C2.3 Actualizar runbook y decisiones; realizar solo comprobaciones estáticas de los archivos modificados, OpenSpec estricto y `git diff --check`. En este paso inicial no se afirmó validación de navegador ni Docker.
+- [x] C2.4 Ejecutar en el host Ubuntu el arranque y recorrido completo desde el navegador: registro, promoción/login de organizador, alta/publicación, compra y consulta de entradas. Evidencia real del 09/12/2026 detallada abajo.
+
+**Validación C2 local inicial:** `bash -n` de `run.sh`, sintaxis del JavaScript inline con Node, estructura HTML estática sin IDs duplicados, `openspec validate etapa-1-core-ticketera --strict` y `git diff --check` conformes. Docker y Nginx no estaban disponibles en el Dev Container; en ese paso no se ejecutaron arranque, `nginx -t`, navegador, suites de backend ni smoke E2E.
+
+**Validación funcional C2.4 real (09/12/2026):** acceso desde Windows mediante túnel SSH hacia Ubuntu y `WEB_PORT=8081`; HTTP 200 de Nginx; registro e inicio de sesión; rol `EVENT_OWNER` mediante `run organizer`; creación de Fiesta de la Cerveza; inventario GENERAL de 100; publicación y catálogo; registro de comprador; reserva y pago simulado de dos entradas; compra `CONFIRMED`; dos UUID distintos; disponibilidad 98/100; compra y tickets visibles en Mis entradas. Se usaron los tres microservicios, PostgreSQL y RabbitMQ reales. La corrección de acceso agregó `frontend` solo a `web` y recreó únicamente ese contenedor, sin reconstruir microservicios ni eliminar datos.
+
+**Límite contractual:** Sales no expone listado de compras. El navegador conserva localmente los IDs de compras realizadas/consultadas y obtiene sus tickets mediante `GET /v1/purchases/{id}`; no se agregó un endpoint ni un mecanismo alternativo de autenticación. C2.4 queda completada para el recorrido GENERAL descrito; no acredita mapa NUMBERED, gestión ADMIN completa, regresión final ni CI.
+
+---
+
+## Integración Etapa I — Bloque C3: cierre documental y verificación académica
+
+> Cierre sobre `integration/etapa-1`, sin comenzar Etapa II, detener la corrida operativa, reconstruir imágenes, ejecutar suites completas ni archivar. Las evidencias manuales son del 09/12/2026; la actualización documental y de scripts es del 10/12/2026.
+
+- [x] C3.1 Registrar la validación manual C2.4, la corrección Docker de doble red, la corrección Ruff E501 y las decisiones HTML/CSS/JavaScript, Nginx same-origin, loopback, JWT/roles y UUID en ADR-024, runbook y bitácora.
+- [x] C3.2 Documentar reproducción desde `test` tras el PR, ramas feature, requisitos/sistemas verificados, comandos del runner, credenciales/RSA efímeras, inicialización, acceso directo/túnel opcional y limpieza destructiva. Persistir `WEB_PORT` por corrida y adaptar `inspect_run.py` a `isolated` + `frontend`, puerto loopback único y recursos propios, sin ejecutar Docker.
+- [x] C3.3 Incorporar `docs/cumplimiento-etapa-1.md` y `docs/bitacora-documentacion.md`, diferenciando implementación, verificación y pendientes. Registrar 928 + 172 + 288 = 1388 solo como total histórico, además de pruebas focalizadas, E2E A/B y validación manual.
+- [x] C3.4 Ejecutar únicamente `openspec validate etapa-1-core-ticketera --strict`, `git diff --check` y validación sintáctica de `run.sh`/`inspect_run.py`; registrar resultados reales.
+- [ ] C3.5 Ejecutar la regresión final actual de Identity, Event y Sales y registrar resultados. No sustituirla por el total histórico 1388 ni por pruebas focalizadas.
+- [ ] C3.6 Obtener una nueva ejecución verde de GitHub Actions tras los dos E501 corregidos en `migration_online.py`. Ruff check de Identity ya informó `All checks passed`, pero no equivale a CI nueva.
+- [ ] C3.7 Verificar desde cero `prepare → validate → up → smoke` con los scripts finales y la inspección de ambas redes, cuando sea posible liberar o separar la corrida actual sin perder evidencia.
+- [ ] C3.8 Comprobar la reproducción en las computadoras de los compañeros y dejar constancia de sistemas verificados; cualquier excepción debe ser aceptada explícitamente por el grupo.
+- [ ] C3.9 Ratificar grupalmente contratos/ADR y alcance funcional, revisar el diff/PR y decidir si la validación real DLQ pendiente es bloqueante o deuda aceptada. Mantener explícitos los demás límites.
+- [ ] C3.10 Archivar `etapa-1-core-ticketera` únicamente después de cerrar C3.4–C3.9 y actualizar las evidencias; preparar el PR de `integration/etapa-1` hacia `test` sin merge unilateral.
+
+**Criterio de bloqueo:** C3.4–C3.9 son los controles previos al archivado. La validación real específica de DLQ sigue abierta aunque existan pruebas focalizadas; no se marca como realizada. La deuda Pika, el retry volátil, el replay manual DLQ y las limitaciones del frontend se conservan en la matriz.
+
+**Validación C3.4 ejecutada:** `openspec validate etapa-1-core-ticketera --strict` devolvió `Change 'etapa-1-core-ticketera' is valid`; `git diff --check` quedó conforme tras corregir un espacio final detectado en la primera pasada; `bash -n integration/etapa-1/run.sh` y el parseo `ast.parse` de `inspect_run.py` finalizaron sin errores. No se ejecutaron Docker/Compose, suites, Ruff, CI ni pruebas focalizadas adicionales. C3.7 sigue abierto porque la inspección final no se ejercitó en un arranque limpio.
