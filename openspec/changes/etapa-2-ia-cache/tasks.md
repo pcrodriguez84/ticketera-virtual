@@ -1,0 +1,30 @@
+# Tareas de Etapa II
+
+Los identificadores A/B/C son independientes. Cada bloque parte de la misma base contractual de `test`, usa fixtures antes de la integración y solicita revisión de cualquier archivo compartido según `design.md`.
+
+## 1. A — Assistant Service y recomendación
+- [ ] 1.1 A-01 Crear servicio, puertos, composición, rol y migraciones pgvector; verificar arranque e imposibilidad de leer esquemas ajenos.
+- [ ] 1.2 A-02 Empaquetar encoder multilingüe CPU con revisión fija; comprobar dimensión 384 sin descargar pesos en la demo.
+- [ ] 1.3 A-03 Implementar carga inicial y barridos configurables; probar doble ejecución, actualización, baja, fallo a mitad, recuperación y cambio de modelo sin mezcla.
+- [ ] 1.4 A-04 Implementar ranking de historial y preferencias con proveedores simulados de C; demostrar ambos controles independientes, top 3, vacío y fallo de historial.
+- [ ] 1.5 A-05 Exponer chat y recomendaciones según OpenAPI; probar JWT, RAG con citas verificadas, timeout LLM, plantilla sin proveedor y filtrado de datos privados.
+- [ ] 1.6 A-06 Documentar configuración y ejemplos de proveedor real y degradado; comprobar trazas sin secretos y llamadas al registro simulado conformes al esquema.
+
+## 2. B — Redis y experimento
+- [ ] 2.1 B-01 Preparar dataset y carga repetible; entregar comando y medición base sin caché con contador de lecturas al origen.
+- [ ] 2.2 B-02 Incorporar caché con TTL y claves por página/tamaño; probar igualdad de cuerpos con Redis frío, caliente y apagado.
+- [ ] 2.3 B-03 Invalidar tras commit e implementar bypass; verificar concurrencia de lector/escritor, token inválido con caché caliente, mine=true, timeout Redis y ausencia de claves privadas.
+- [ ] 2.4 B-04 Publicar datos crudos de tres corridas por modo y cálculo reproducible de p95; informar si se alcanzó el objetivo experimental del 20 %, sin ajustar el criterio al resultado.
+
+## 3. C — Herramientas, Sales y web
+- [ ] 3.1 C-01 Exponer GET de historial propio en Sales; probar dos clientes con fechas empatadas, páginas sin duplicados, cursor ajeno/inválido, sin sesión y lista vacía desde otro navegador.
+- [ ] 3.2 C-02 Registrar siete handlers con `register_tools`; sustituir dobles de Event/Sales por HTTP, probar errores correlacionados y rechazar nombres, identidades o argumentos no declarados.
+- [ ] 3.3 C-03 Preparar borradores persistentes con datos autoritativos; probar cantidad/asientos, titular y vencimiento sin invocar escrituras de Sales.
+- [ ] 3.4 C-04 Implementar confirmación separada con replay; verificar otra identidad, cambio de condiciones, doble clic, timeout tras commit y recuperación tras reinicio sin duplicar reserva, compra ni tickets.
+- [ ] 3.5 C-05 Integrar el frontend con Assistant simulado; probar tarjetas, cancelación, dos confirmaciones, precio no informado, recuperación de resultado desconocido y texto no interpretado como HTML.
+- [ ] 3.6 C-06 Documentar el flujo y sus límites con ejemplos reproducibles contra APIs reales; comprobar que ningún prompt ni llamado de herramienta puede confirmar.
+
+## 4. I — Integración coordinada
+- [ ] 4.1 I-01 Integrar proxy, variables, grants y Compose revisados por productores/consumidores; demostrar arranque y mismo contrato contra fixtures y servicios reales.
+- [ ] 4.2 I-02 Ejecutar recorrido completo desde Nginx con cliente autenticado hasta ticket e historial en otro navegador; conservar evidencias sin JWT o datos privados.
+- [ ] 4.3 I-03 Registrar pruebas con fallos independientes de Redis, Sales y LLM y regresión de Etapa I; revisar PR de cada bloque hacia `test` y anexar resultados y limitaciones para la entrega.

@@ -156,6 +156,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
   /v1/purchases:
+    get:
+      tags: [Purchases]
+      operationId: listMyPurchases
+      summary: Historial propio de compras confirmadas (Etapa II)
+      description: Solo CUSTOMER. Filtrar por sub antes de ordenar por createdAt e id descendentes. Cursor opaco ligado al titular y a la última tupla; inválido o ajeno da 422. No acepta customerId. Sin compras devuelve items vacío y nextCursor nulo.
+      security: *id004
+      parameters:
+      - *id002
+      - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 1024}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Página del titular, independiente del navegador
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PurchasePage'}
+              example: {items: [], nextCursor: null}
+        '401': *id005
+        '403': *id006
+        '422': *id008
     post:
       tags:
       - Purchases
@@ -251,6 +271,13 @@ components:
       description: JWT RS256; verificar iss, aud, exp, sub, kid y roles. Para rutas internas usar token de servicio
         con audiencia interna.
   schemas:
+    PurchasePage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Purchase'}}
+        nextCursor: {type: [string, 'null'], minLength: 1, maxLength: 1024}
     ErrorResponse:
       type: object
       additionalProperties: false

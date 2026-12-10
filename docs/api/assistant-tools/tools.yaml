@@ -1,0 +1,57 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: ToolCall v1 — registro interno cerrado
+type: object
+additionalProperties: false
+required: [name, args]
+properties: {name: {type: string}, args: {type: object}}
+oneOf:
+- properties:
+    name: {const: list_events}
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        page: {type: integer, minimum: 1, default: 1}
+        pageSize: {type: integer, minimum: 1, maximum: 100, default: 20}
+  x-result-schema: {$ref: '../events-openapi.yaml#/components/schemas/EventList'}
+- properties:
+    name: {const: get_event}
+    args: &byEvent
+      type: object
+      required: [eventId]
+      additionalProperties: false
+      properties: {eventId: {type: string, format: uuid}}
+  x-result-schema: {$ref: '../events-openapi.yaml#/components/schemas/Event'}
+- properties:
+    name: {const: get_availability}
+    args: *byEvent
+  x-result-schema: {$ref: '../sales-openapi.yaml#/components/schemas/Availability'}
+- properties:
+    name: {const: get_my_history}
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        cursor: {type: string, minLength: 1, maxLength: 1024}
+        limit: {type: integer, minimum: 1, maximum: 100, default: 20}
+  x-result-schema: {$ref: '../sales-openapi.yaml#/components/schemas/PurchasePage'}
+- properties:
+    name: {const: get_recommendations}
+    args: {$ref: '../assistant-openapi.yaml#/components/schemas/RecommendationInput'}
+  x-result-schema: {$ref: '../assistant-openapi.yaml#/components/schemas/Recommendations'}
+- properties:
+    name: {const: prepare_reservation}
+    args:
+      type: object
+      additionalProperties: false
+      required: [eventId, selections]
+      properties:
+        eventId: {type: string, format: uuid}
+        selections: {type: array, minItems: 1, items: {$ref: '../assistant-openapi.yaml#/components/schemas/Selection'}}
+  x-result-schema:
+    allOf: [{$ref: '../assistant-openapi.yaml#/components/schemas/Draft'}, {properties: {operation: {const: reserve}}}]
+- properties:
+    name: {const: prepare_purchase}
+    args: {$ref: '../sales-openapi.yaml#/components/schemas/PurchaseCreate'}
+  x-result-schema:
+    allOf: [{$ref: '../assistant-openapi.yaml#/components/schemas/Draft'}, {properties: {operation: {const: purchase}}}]

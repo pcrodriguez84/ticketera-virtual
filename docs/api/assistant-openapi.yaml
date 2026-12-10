@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info: {title: Ticketera — Assistant Service, version: 1.0.0}
+servers: [{url: /api/assistant, description: Proxy web same-origin}]
+security: [{bearerAuth: []}]
+paths:
+  /v1/assistant/chat:
+    parameters: [{$ref: '#/components/parameters/Correlation'}]
+    post:
+      operationId: chat
+      description: CUSTOMER. El contexto del navegador no autentica ni confirma acciones.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChatInput'}
+            example: {message: '¿Qué me recomendás para el sábado?', context: []}
+      responses:
+        '200':
+          description: Mensaje y tarjetas renderizables; warnings informa degradación
+          content: {application/json: {schema: {$ref: '#/components/schemas/ChatOutput'}}}
+        '401': &error {$ref: '#/components/responses/Error'}
+        '403': *error
+        '422': *error
+        '503': *error
+        '504': *error
+  /v1/assistant/recommendations:
+    parameters: [{$ref: '#/components/parameters/Correlation'}]
+    post:
+      operationId: recommend
+      description: CUSTOMER. Usa el historial propio y preferencias; solo eventos públicos verificados.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationInput'}}}
+      responses:
+        '200':
+          description: Ranking en orden descendente y señales efectivamente usadas
+          content: {application/json: {schema: {$ref: '#/components/schemas/Recommendations'}}}
+        '401': *error
+        '403': *error
+        '422': *error
+        '503': *error
+        '504': *error
+  /v1/assistant/actions/{actionId}/confirm:
+    parameters:
+    - {$ref: '#/components/parameters/Correlation'}
+    - {name: actionId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: confirmAction
+      description: Solo control explícito de la UI y titular CUSTOMER. En replay se reutilizan cuerpo y clave persistidos por Assistant, nunca indicados por el cliente. No es una herramienta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Confirmation'}
+            example: {confirmed: true}
+      responses:
+        '200':
+          description: Recibo Sales de la operación o replay terminal exitoso
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Receipt'}
+        '401': *error
+        '403': *error
+        '404': {description: Propuesta inexistente o ajena, content: &errBody {application/json: {schema: {$ref: 'sales-openapi.yaml#/components/schemas/ErrorResponse'}}}}
+        '409': {description: Condiciones modificadas o rechazo autoritativo de Sales, content: *errBody}
+        '410': {description: Venció la ventana para la primera confirmación, content: *errBody}
+        '422': *error
+        '503': {description: Dependencia no disponible antes de despachar, content: *errBody}
+        '504': {description: 'RESULT_UNKNOWN tras despacho incierto. Repetir exactamente la misma confirmación.', content: *errBody}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Correlation: {name: X-Correlation-ID, in: header, description: Se genera si falta y se propaga entre servicios, schema: {type: string}}
+  responses:
+    Error: {description: Error correlacionado según estado HTTP, content: *errBody}
+  schemas:
+    ChatInput:
+      type: object
+      required: [message]
+      additionalProperties: false
+      properties:
+        message: {type: string, minLength: 1, maxLength: 2000}
+        context:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [role, text]
+            additionalProperties: false
+            properties: {role: {enum: [user, assistant]}, text: {type: string, maxLength: 2000}}
+    RecommendationInput:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: {type: string, minLength: 1, maxLength: 500}
+        preferences: {type: array, maxItems: 10, items: {type: string, minLength: 1, maxLength: 120}}
+        limit: {type: integer, minimum: 1, maximum: 10, default: 3}
+    Recommendations:
+      type: object
+      required: [items, signals, warnings, correlationId]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [eventId, title, reason]
+            additionalProperties: false
+            properties: {eventId: &uuid {type: string, format: uuid}, title: {type: string}, reason: {type: string, minLength: 1}}
+        signals: {type: array, uniqueItems: true, items: {enum: [query, preferences, history]}}
+        warnings: &warnings {type: array, uniqueItems: true, items: {enum: [HISTORY_UNAVAILABLE, LLM_UNAVAILABLE, INDEX_STALE, TOOL_UNAVAILABLE]}}
+        correlationId: {type: string}
+    Selection:
+      allOf:
+      - {$ref: 'sales-openapi.yaml#/components/schemas/ReservationSelection'}
+      - oneOf: [{required: [quantity]}, {required: [seatCodes]}]
+    Draft:
+      type: object
+      additionalProperties: false
+      required: [actionId, operation, eventId, title, selections, expiresAt, notice]
+      properties:
+        actionId: *uuid
+        operation: {enum: [reserve, purchase]}
+        eventId: *uuid
+        title: {type: string}
+        selections: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Selection'}}
+        expiresAt: {type: string, format: date-time}
+        reservationId: *uuid
+        notice: {const: Compra simulada · precio no informado}
+      if: {properties: {operation: {const: purchase}}}
+      then: {required: [reservationId]}
+      else: {not: {required: [reservationId]}}
+    Confirmation:
+      type: object
+      additionalProperties: false
+      required: [confirmed]
+      properties: {confirmed: {const: true}}
+    Receipt:
+      oneOf:
+      - {$ref: 'sales-openapi.yaml#/components/schemas/Reservation'}
+      - {$ref: 'sales-openapi.yaml#/components/schemas/Purchase'}
+    ChatOutput:
+      type: object
+      additionalProperties: false
+      required: [message, cards, warnings, correlationId]
+      properties:
+        message: {type: string}
+        warnings: *warnings
+        correlationId: {type: string}
+        cards: {type: array, items: {$ref: '#/components/schemas/Card'}}
+    Card:
+      type: object
+      additionalProperties: false
+      required: [type, data]
+      properties: {type: {type: string}, data: {type: object}}
+      oneOf:
+      - properties: {type: {const: event}, data: {$ref: 'events-openapi.yaml#/components/schemas/Event'}}
+      - properties: {type: {const: recommendations}, data: {$ref: '#/components/schemas/Recommendations'}}
+      - properties: {type: {const: availability}, data: {$ref: 'sales-openapi.yaml#/components/schemas/Availability'}}
+      - properties: {type: {const: history}, data: {$ref: 'sales-openapi.yaml#/components/schemas/PurchasePage'}}
+      - properties: {type: {const: action}, data: {$ref: '#/components/schemas/Draft'}}

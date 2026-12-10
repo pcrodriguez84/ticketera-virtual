@@ -518,6 +518,19 @@ Estos resultados son las últimas suites completas individuales registradas, **n
 
 **Trazabilidad.** `services/web/{index.html,nginx.conf,Dockerfile}`, `compose.integration.yaml`, `integration/etapa-1/{run.sh,inspect_run.py,README.md}`, ADR-010/012/013/015/021/022/023, C2/C3 de `tasks.md` y sección C2 de `design.md`.
 
+## Etapa II — decisiones aprobadas el 10/12/2026 para la entrega del 14/12
+
+Estado: **diseño aprobado, implementación pendiente**. Fuente de alcance, interfaces y aceptación: [change etapa-2-ia-cache](openspec/changes/etapa-2-ia-cache/design.md). Estas decisiones no sustituyen las garantías de Etapa I.
+
+| ADR | Decisión y alternativa descartada | Justificación y límite |
+|---|---|---|
+| ADR-025 | Assistant FastAPI hexagonal con rol/esquema PostgreSQL propio y pgvector, en lugar de consultar esquemas ajenos o añadir una base vectorial independiente. | Reutiliza operación y contratos HTTP; búsqueda exacta suficiente para el catálogo de demo. Infraestructura debe habilitar pgvector en PG17. |
+| ADR-026 | Sentence Transformers multilingüe liviano en CPU; ranking por consulta, preferencias e historial real en lugar de búsqueda genérica. Generación RAG con proveedor configurable; diferir LangChain. | Ranking comprobable sin LLM; explicar con IDs públicos y ofrecer plantilla ante fallos. Sin entrenamiento ni perfiles privados persistentes. |
+| ADR-027 | Carga inicial y reconciliación periódica vía REST, no un nuevo consumidor RabbitMQ. | Cubre datos previos al despliegue, cambios y bajas sin introducir eventos nuevos. El índice es eventual; un barrido incompleto no autoriza borrados. RabbitMQ de Etapa I continúa igual. |
+| ADR-028 | Redis cache-aside solo en páginas públicas anónimas; no cachear sesión, detalle ni inventario. | TTL, invalidación poscommit y bypass ante fallo preservan contrato. Se medirá la reducción de p95 frente a caché apagada: 20 % es objetivo experimental, no resultado obtenido o garantizado. |
+| ADR-029 | Sales ofrece GET paginado de compras propias en vez de usar IDs del navegador o una réplica privada. | Filtrar por sujeto antes de paginar evita mezclar clientes y permite cambiar de dispositivo. Solo lectura nueva; no varían las transacciones de venta. |
+| ADR-030 | Herramientas preparan; ruta exclusiva del cliente confirma cada reserva y cada compra, con replay idempotente duradero. | El LLM no despacha escrituras. Sin cotización en Sales se muestra «Compra simulada · precio no informado», jamás un importe inventado. Disponibilidad informativa; Sales decide al ejecutar. |
+
 ## Bitácora de implementación y pruebas
 
 La bitácora específica de cambios documentales y verificación de entregables se encuentra en [`docs/bitacora-documentacion.md`](docs/bitacora-documentacion.md).
