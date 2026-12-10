@@ -82,3 +82,13 @@ python -m pytest -o addopts='' -q -rs tests/test_database_constraints.py tests/t
 ```
 
 Resultado: **22 aprobados, 0 fallidos, 0 omitidos**. Ruff conforme sobre el archivo de test modificado. No se ejecutó una suite completa ni una nueva corrida de CI.
+
+## 10/12/2026 — Arranque limpio detenido en `unexpected networks for prepare`
+
+`compose.integration.yaml` hereda `prepare` de `services/identity-service/integration/compose.yaml`, donde se declara `network_mode: none`. La guarda B6 exige `HostConfig.NetworkMode == "none"`, pero `inspect_run.py` exigía además que `NetworkSettings.Networks` estuviera vacío. Docker puede listar allí la red nula `none` aun cuando el auxiliar está desconectado.
+
+El inspector admite para `prepare` el mapa vacío o la única clave `none` y sigue rechazando cualquier red adicional. Se mantienen las guardas B6, la red interna `isolated` y la publicación exclusiva de `web` en `127.0.0.1:$WEB_PORT`. La revisión es estática; no acredita un arranque ni un smoke posterior a la corrección.
+
+## 10/12/2026 — Cierre documental posterior a la validación
+
+La [matriz de cierre](cumplimiento-etapa-1.md) incorpora las evidencias finales comunicadas: CI verde en `180c2e7` (1440 aprobadas y Ruff conforme) y arranque limpio con el inspector corregido en Ubuntu. En la corrida `etapa1-daab106afa199e837edc82cd44a8c314` se verificaron el flujo RabbitMQ, la compra `fc888bb3-ed43-434c-acb8-088338e12de7`, su replay y dos tickets persistidos. Los registros anteriores describen el estado al momento de cada comprobación.

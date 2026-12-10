@@ -42,6 +42,8 @@ for container in containers:
     attached = set(container['NetworkSettings']['Networks'])
     expected = {project + '_isolated'}
     if service == 'prepare':
+        # B6 requires NetworkMode=none; Docker may list its null network here.
+        attached.discard('none')
         expected = set()
     elif service == 'web':
         web_seen = True

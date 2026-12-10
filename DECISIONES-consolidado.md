@@ -3,7 +3,7 @@
 **Proyecto:** Trabajo práctico final — Tópicos de Ingeniería de Software 2 (UNLP)  
 **Fecha inicial:** 16/11/2026  
 **Última actualización:** 10/12/2026
-**Estado de cierre documental (`integration/etapa-1`, cambios sin commit):** los bloques A/B fueron validados con servicios reales en Ubuntu el 09/12/2026 y C2 completó después el recorrido manual desde Windows mediante túnel SSH, Nginx en `WEB_PORT=8081`, compra `CONFIRMED`, dos tickets UUID y stock 98/100. Se corrigió la exposición web agregando una red bridge `frontend` exclusiva de `web`, sin eliminar datos ni reconstruir microservicios. GitHub Actions detectó dos E501 en `migration_online.py`; se aplicó Ruff format y Ruff check de Identity informó `All checks passed`, pero la nueva CI sigue pendiente. Permanecen la regresión final de la versión actual, la validación real específica de DLQ, un arranque desde cero con los scripts finales, la reproducción por los compañeros y la ratificación grupal de ADR/contratos. No se detuvo el entorno operativo ni se archivó el change. Los estados fechados anteriores se conservan como antecedentes; implementación, verificación y aprobación grupal no son equivalentes.
+**Estado de cierre documental (`integration/etapa-1`):** la [matriz de cumplimiento](docs/cumplimiento-etapa-1.md) registra la regresión verde de `180c2e7` y la validación integrada final en Ubuntu. La corrección del inspector de `prepare` reconoce la red nula de Docker y conserva las restricciones B6. Siguen pendientes la validación real específica de DLQ, la reproducción por los compañeros y la ratificación grupal de ADR y contratos. Los estados fechados de las decisiones se conservan como antecedentes.
 **Primera entrega:** 25/11/2026
 
 ## Propósito

@@ -1,5 +1,7 @@
 # Etapa I · integración, demostración y reproducibilidad
 
+**Última validación en Ubuntu:** `etapa1-daab106afa199e837edc82cd44a8c314`, frontend en `127.0.0.1:8081`, compra `fc888bb3-ed43-434c-acb8-088338e12de7`. La [matriz de cierre](../../docs/cumplimiento-etapa-1.md) documenta los resultados del smoke y la corrección del falso rechazo de `prepare`.
+
 ## Estado de cierre C2 — evidencia real del 09/12/2026
 
 El recorrido manual desde un navegador Windows, mediante túnel SSH hacia Ubuntu y `WEB_PORT=8081`, completó correctamente: HTTP 200 de Nginx; registro e inicio de sesión; asignación de `EVENT_OWNER` con `run organizer`; creación de **Fiesta de la Cerveza**; inventario `GENERAL` de 100 entradas; publicación y catálogo; registro de comprador; reserva y pago simulado de dos entradas; compra `CONFIRMED`; dos tickets con UUID diferentes; disponibilidad final **98/100**; y visualización de la compra y sus tickets en **Mis entradas**. Se utilizaron Identity, Event, Sales, PostgreSQL y RabbitMQ reales. Esta evidencia valida C2.4, no reemplaza la regresión automatizada final ni la nueva ejecución de CI.
