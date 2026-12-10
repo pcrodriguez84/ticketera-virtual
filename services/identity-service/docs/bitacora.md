@@ -1,5 +1,25 @@
 # Bitácora local — Identity Service
 
+## 2026-12-10 — Corrección de recolección y dependencias B6 en GitHub Actions
+
+**Alcance:** exclusivamente el fallo de Identity Service observado en CI sobre `4cb4401` (`integration/etapa-1`). Sin cambios de negocio, arquitectura, Docker, contratos, `pyproject.toml`, pruebas excluidas ni operaciones Git de escritura.
+
+**Causa exacta reproducida.** El workflow instalaba solo `.[dev]` y ejecutaba el binario `pytest`. La instalación editable de setuptools está limitada deliberadamente a `app*`, mientras los ocho módulos de `tests/infrastructure/` importan el paquete versionado `integration` (que sí contiene `__init__.py`). Sin la raíz del servicio en `PYTHONPATH`, esos imports no se resolvían como en el procedimiento local B6. Desde un `.venv` nuevo, la misma instalación e invocación reprodujo **517 tests recolectados y 8 errores**, todos `ModuleNotFoundError: No module named 'integration'`.
+
+La instalación inicial resolvió además SQLAlchemy **2.1.10** y Psycopg/Psycopg-binary **3.3.10**. El procedimiento validado en `docs/b6-integration.md` exige aplicar después `integration/docker/requirements.in`; `integration/runner.py::versions()` comprueba exactamente Alembic **1.20.1**, SQLAlchemy **2.1.9** y Psycopg/Psycopg-binary **3.3.9**. Relajar esa guarda habría ocultado otra incompatibilidad, no corregido CI.
+
+**Corrección mínima.** En `.github/workflows/ci.yml`, solo para `identity-service`: instalar `integration/docker/requirements.in` después de `.[dev]`, ejecutar `python -m pip check` y lanzar `PYTHONPATH="$PWD" python -m pytest -ra`. Event y Sales conservan su paso `pytest` anterior. No se agregó `integration` al paquete de aplicación ni se modificó la configuración de pytest.
+
+**Validación local acotada, sin suite completa:**
+
+- `python -m pip check` → `No broken requirements found`; versiones efectivas: Python 3.12.16, Alembic 1.20.1, SQLAlchemy 2.1.9, Psycopg/Psycopg-binary 3.3.9 y pytest 9.2.0. `integration.runner.versions()` terminó correctamente.
+- `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest --collect-only -p no:cacheprovider` → **931 tests collected, 0 errores**. El total histórico 928 no se reutilizó: el commit actual contiene tres casos adicionales.
+- Doce pruebas focalizadas del harness → **12 passed**: seis de `test_integration_image.py`, las tres de recolección/bloqueo de `test_integration_fixture.py`, `test_zero_executed_cannot_succeed` y los dos casos de `test_cli_real_execution_blocked`.
+
+**Sin omisiones silenciosas.** No se añadieron deselections, ignores, markers ni skips. La revisión de `tests/` no encontró `pytest.skip`, `skipif` ni `importorskip`; `-ra` hará visible cualquier skip en CI. Los 19 casos PostgreSQL/HTTP del harness real B6 permanecen fuera de la recolección ordinaria por su diseño preexistente: `test_ordinary_collection_excludes_integration_cases` verifica esa separación y `test_explicit_real_case_is_blocked_not_skipped` exige bloqueo explícito, no skip, fuera del runtime acreditado. CI ejecuta la suite offline completa recolectada y no declara esos casos reales como ejecutados.
+
+La suite completa se deja para GitHub Actions; su resultado posterior al push todavía no se afirma.
+
 ## 2026-12-08 — Cierre local P1: emisión interna (ID-G.6)
 
 En `integration/etapa-1`, sobre `1e83d0c`, se verificaron los dos hallazgos de revisión: se devolvía 403 antes de autenticar al cliente y el emisor admitía secretos iguales. Ahora un secreto incorrecto devuelve 401 incluso si el cliente está deshabilitado; solo el secreto correcto permite distinguir ese caso con 403. Si dos clientes comparten secreto, incluso con uno deshabilitado, no se inicializa el emisor interno: la ruta devuelve 503 sin token.

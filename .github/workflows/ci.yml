@@ -31,7 +31,16 @@ jobs:
           cache-dependency-path: services/${{ matrix.service }}/pyproject.toml
       - name: Install service and development dependencies
         run: python -m pip install -e '.[dev]'
+      - name: Install Identity B6 harness dependencies
+        if: matrix.service == 'identity-service'
+        run: |
+          python -m pip install -r integration/docker/requirements.in
+          python -m pip check
       - name: Ruff
         run: ruff check .
       - name: Tests
+        if: matrix.service != 'identity-service'
         run: pytest
+      - name: Identity tests
+        if: matrix.service == 'identity-service'
+        run: PYTHONPATH="$PWD" python -m pytest -ra
