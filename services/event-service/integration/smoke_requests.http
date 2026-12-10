@@ -1,0 +1,33 @@
+### JWKS
+GET http://localhost:58081/.well-known/jwks.json
+
+### Get user token
+POST http://localhost:58081/token/user
+Content-Type: application/json
+
+{
+  "sub": "00000000-0000-0000-0000-000000000001",
+  "roles": ["EVENT_OWNER"]
+}
+
+### Create draft event (replace TOKEN)
+POST http://localhost:58080/v1/events
+Content-Type: application/json
+Authorization: Bearer {{TOKEN}}
+
+{
+  "title": "ES7 Smoke",
+  "description": "Smoke test",
+  "startsAt": "2026-12-01T20:00:00Z",
+  "endsAt": "2026-12-01T22:00:00Z",
+  "venue": {"name": "Test", "city": "LP", "capacity": 100}
+}
+
+### Publish (replace EVENT_ID, VERSION, TOKEN)
+POST http://localhost:58080/v1/events/{{EVENT_ID}}/publish
+Content-Type: application/json
+Authorization: Bearer {{TOKEN}}
+
+{
+  "expectedVersion": 1
+}

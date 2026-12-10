@@ -1,0 +1,4 @@
+# BLOCKED: wheel hashes and complete transitive closure require verified artifacts.
+# This invalid requirement deliberately prevents an empty successful installation.
+# Never replace with unhashed requirements or a floating image reference.
+IDENTITY_B3B_LOCK_BLOCKED_UNVERIFIED===NOT_AVAILABLE
