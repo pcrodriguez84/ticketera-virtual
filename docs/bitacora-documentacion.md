@@ -66,3 +66,19 @@ Con idéntica selección y entorno: **189 aprobados / 72 fallidos antes; 261 apr
 **Event y Sales.** Las fixtures `migrated_database` omiten sus dependientes si falta `EVENT_SERVICE_TEST_ADMIN_DATABASE_URL` o `SALES_SERVICE_TEST_ADMIN_DATABASE_URL`, respectivamente. Se confirmó el motivo con un caso de migraciones por servicio sin la variable. El workflow ahora proporciona un PostgreSQL 17 descartable por job de Event/Sales, con healthcheck y puerto en loopback. Cada suite recibe su URL explícita con un rol `CREATEDB` no superusuario; las fixtures migran y eliminan bases de nombre aleatorio. No hace falta RabbitMQ ni otro microservicio para estos casos. El paso falla si el informe de pytest registra skips, incluso si la fixture omitiera tests por un fallo de conexión.
 
 **Límite de verificación.** YAML parseado y shell del paso validado con `bash -n`. No se levantó PostgreSQL local ni se tocó Docker operativo. Pendiente: nueva corrida de Actions sobre los cambios, con Identity sin los 72 fallos y Event/Sales ejecutando sus 175/334 casos sin omisiones.
+
+## 10/12/2026 — Aislamiento del consumidor de Sales (run 48451613412)
+
+El [run 48451613412](https://github.com/pcrodriguez84/ticketera-virtual/actions/runs/48451613412) registró 931 aprobados en Identity, 175 en Event y 333 aprobados / 1 fallido en Sales, sin omisiones.
+
+**Reproducción y causa.** Antes del cambio, `test_first_delivery_commits_inbox_and_projection_without_inventory` pasó solo. Al ejecutar primero `tests/test_database_constraints.py` en la misma invocación de pytest, pasaron sus 15 casos y el test del consumidor reprodujo `assert 5 == 0`. Cinco casos de restricciones confirman sus datos de preparación al crear una reserva; el rollback posterior a la violación de integridad no revierte ese commit. `migrated_database` se comparte durante la sesión de pytest. La fixture del consumidor vaciaba inbox y proyecciones, pero dejaba esos cinco inventarios en la base.
+
+**Corrección.** `clean_event_consumer_data` incluye ahora `sales.event_inventories` en el `TRUNCATE` previo a cada caso del módulo, con `CASCADE` por las claves foráneas. Solo afecta a la base descartable de pruebas. La assertion sigue contando toda la tabla después del consumo: cualquier inventario creado automáticamente haría fallar el test.
+
+**Verificación local.** Desde `services/sales-service`, con `SALES_SERVICE_TEST_ADMIN_DATABASE_URL` configurada y el entorno Python del servicio:
+
+```bash
+python -m pytest -o addopts='' -q -rs tests/test_database_constraints.py tests/test_event_published_transactions.py
+```
+
+Resultado: **22 aprobados, 0 fallidos, 0 omitidos**. Ruff conforme sobre el archivo de test modificado. No se ejecutó una suite completa ni una nueva corrida de CI.

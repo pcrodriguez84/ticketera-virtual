@@ -23,7 +23,10 @@ from app.infrastructure.db.repositories.published_event_repository import (
 def clean_event_consumer_data(migrated_database):
     with migrated_database["engine"].begin() as connection:
         connection.execute(
-            text("TRUNCATE TABLE sales.inbox_messages, sales.published_events")
+            text(
+                "TRUNCATE TABLE sales.inbox_messages, sales.published_events, "
+                "sales.event_inventories CASCADE"
+            )
         )
     yield
 
