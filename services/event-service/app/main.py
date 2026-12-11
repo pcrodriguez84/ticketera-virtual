@@ -9,6 +9,7 @@ from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, correlation_logging_middleware
 from app.infrastructure.auth.jwt import JWTVerifier
 from app.infrastructure.auth.service_token_provider import IdentityTokenProvider
+from app.infrastructure.cache.redis_catalog import open_catalog_cache
 
 settings = get_settings()
 configure_logging(settings)
@@ -17,9 +18,12 @@ configure_logging(settings)
 @asynccontextmanager
 async def lifespan(application):
     config = application.state.settings
-    with httpx.Client(trust_env=False) as client:
+    with httpx.Client(trust_env=False) as client, open_catalog_cache(config) as cache:
         yield {
-            "service_tokens": IdentityTokenProvider(config, client, JWTVerifier(config))
+            "service_tokens": IdentityTokenProvider(
+                config, client, JWTVerifier(config)
+            ),
+            "catalog_cache": cache,
         }
 
 
