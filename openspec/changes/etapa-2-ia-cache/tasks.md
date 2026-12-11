@@ -3,10 +3,10 @@
 Los identificadores A/B/C son independientes. Cada bloque parte de la misma base contractual de `test`, usa fixtures antes de la integración y solicita revisión de cualquier archivo compartido según `design.md`.
 
 ## 1. A — Assistant Service y recomendación
-- [ ] 1.1 A-01 Crear servicio, puertos, composición, rol y migraciones pgvector; verificar arranque e imposibilidad de leer esquemas ajenos.
-- [ ] 1.2 A-02 Empaquetar encoder multilingüe CPU con revisión fija; comprobar dimensión 384 sin descargar pesos en la demo.
-- [ ] 1.3 A-03 Implementar carga inicial y barridos configurables; probar doble ejecución, actualización, baja, fallo a mitad, recuperación y cambio de modelo sin mezcla.
-- [ ] 1.4 A-04 Implementar ranking de historial y preferencias con proveedores simulados de C; demostrar ambos controles independientes, top 3, vacío y fallo de historial.
+- [x] 1.1 A-01 Crear servicio, puertos, composición, rol y migraciones pgvector; verificar arranque e imposibilidad de leer esquemas ajenos.
+- [x] 1.2 A-02 Empaquetar encoder multilingüe CPU con revisión fija; comprobar dimensión 384 sin descargar pesos en la demo.
+- [x] 1.3 A-03 Implementar carga inicial y barridos configurables; probar doble ejecución, actualización, baja, fallo a mitad, recuperación y cambio de modelo sin mezcla.
+- [x] 1.4 A-04 Implementar ranking de historial y preferencias con proveedores simulados de C; demostrar ambos controles independientes, top 3, vacío y fallo de historial.
 - [ ] 1.5 A-05 Exponer chat y recomendaciones según OpenAPI; probar JWT, RAG con citas verificadas, timeout LLM, plantilla sin proveedor y filtrado de datos privados.
 - [ ] 1.6 A-06 Documentar configuración y ejemplos de proveedor real y degradado; comprobar trazas sin secretos y llamadas al registro simulado conformes al esquema.
 
