@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.domain.idempotency import (
@@ -12,6 +12,7 @@ from app.domain.idempotency import (
     IdempotencyResult,
 )
 from app.domain.inventory import SeatStatus, ZoneKind
+from app.domain.purchase import PurchaseStatus
 from app.domain.reservation import ReservationStatus
 from app.infrastructure.db.models.idempotency_key import IdempotencyKeyModel
 from app.infrastructure.db.models.purchase import PurchaseModel
@@ -246,9 +247,28 @@ class SqlAlchemyPurchaseRepository:
     def get_purchase(self, purchase_id: UUID) -> PurchaseModel | None:
         return self.session.get(PurchaseModel, purchase_id)
 
+    def list_confirmed(
+        self, customer_id: UUID, limit: int, after: UUID | None
+    ) -> list[PurchaseModel] | None:
+        stmt = select(PurchaseModel).where(
+            PurchaseModel.customer_id == customer_id,
+            PurchaseModel.status == PurchaseStatus.CONFIRMED.value,
+        )
+        if after is not None:
+            # Resolve the immutable sort tuple only within this subject's history.
+            anchor = self.session.scalar(stmt.where(PurchaseModel.id == after))
+            if anchor is None:
+                return None
+            stmt = stmt.where(
+                tuple_(PurchaseModel.created_at, PurchaseModel.id)
+                < (anchor.created_at, anchor.id)
+            )
+        stmt = stmt.order_by(PurchaseModel.created_at.desc(), PurchaseModel.id.desc())
+        return list(self.session.scalars(stmt.limit(limit)))
+
     def get_tickets_with_zone_codes(
         self,
-        purchase_id: UUID,
+        purchase_ids: Sequence[UUID],
     ) -> list[tuple[TicketModel, str]]:
         stmt = (
             select(TicketModel, ZoneModel.code)
@@ -259,7 +279,7 @@ class SqlAlchemyPurchaseRepository:
                     ZoneModel.event_id == TicketModel.event_id,
                 ),
             )
-            .where(TicketModel.purchase_id == purchase_id)
+            .where(TicketModel.purchase_id.in_(purchase_ids))
             .order_by(TicketModel.created_at.asc(), TicketModel.id.asc())
         )
         rows = self.session.execute(stmt).all()

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse
 
 from app.api.deps import (
@@ -12,9 +12,25 @@ from app.api.deps import (
     SettingsDep,
 )
 from app.application.use_cases import purchases as use_cases
-from app.schemas.purchase import Purchase, PurchaseCreate
+from app.schemas.purchase import (
+    Purchase,
+    PurchaseCreate,
+    PurchasePage,
+    PurchasePageQuery,
+)
 
 router = APIRouter(tags=["Purchases"])
+
+
+@router.get(
+    "/v1/purchases", operation_id="listMyPurchases", response_model_exclude_unset=True
+)
+def list_my_purchases(
+    query: Annotated[PurchasePageQuery, Query()],
+    actor: CurrentUserDep,
+    repo: PurchaseRepositoryDep,
+) -> PurchasePage:
+    return use_cases.list_my_purchases(actor, query, repo=repo)
 
 
 @router.post(

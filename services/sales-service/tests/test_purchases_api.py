@@ -12,12 +12,14 @@ from app.api.deps import (
     AuthenticatedUser,
     get_current_user,
     get_db_session,
+    get_jwt_verifier,
 )
 from app.application.ports.event_catalog import EventSnapshot
 from app.application.use_cases.purchases import create_purchase
 from app.application.use_cases.reservations import create_reservation
 from app.core.config import get_settings
 from app.domain.inventory import ZoneDraft, ZoneKind
+from app.infrastructure.auth.jwt import JWTVerifier
 from app.infrastructure.db.models.idempotency_key import IdempotencyKeyModel
 from app.infrastructure.db.models.purchase import PurchaseModel
 from app.infrastructure.db.models.ticket import TicketModel
@@ -33,6 +35,7 @@ from app.infrastructure.db.repositories.reservation_repository import (
 from app.main import app
 from app.schemas.purchase import PurchaseCreate
 from app.schemas.reservation import Reservation, ReservationCreate
+from tests.test_auth_jwt import StaticJWKSClient, _rsa_pair, _settings, _token
 
 
 class FakeEventCatalogClient:
@@ -1027,3 +1030,91 @@ def test_get_missing_purchase_returns_404(client) -> None:
 
     assert response.status_code == 404
     assert response.json()["code"] == "PURCHASE_NOT_FOUND"
+
+
+@pytest.fixture
+def signed_headers(monkeypatch):
+    private, public = _rsa_pair()
+    verifier = JWTVerifier(_settings(), jwks_client=StaticJWKSClient(public))
+    monkeypatch.setitem(app.dependency_overrides, get_jwt_verifier, lambda: verifier)
+
+    def issue(subject, role="CUSTOMER"):
+        token = _token(private, sub=subject, roles=[role])
+        return {"Authorization": f"Bearer {token}"}
+
+    return issue
+
+
+def test_history_access_and_validation(client, signed_headers):
+    path = "/v1/purchases"
+    assert client.get(path).status_code == 401
+    assert (
+        client.get(path, headers={"Authorization": "Bearer invalid"}).status_code == 401
+    )
+    for role in ("ADMIN", "EVENT_OWNER"):
+        assert (
+            client.get(path, headers=signed_headers(uuid4(), role)).status_code == 403
+        )
+    bearer = signed_headers(uuid4())
+    for params in (
+        {"limit": 0},
+        {"limit": 101},
+        {"cursor": ""},
+        {"cursor": "!"},
+        {"cursor": "x" * 1025},
+        {"customerId": str(uuid4())},
+    ):
+        assert client.get(path, params=params, headers=bearer).status_code == 422
+
+
+def test_history_pages_from_fresh_client(client, migrated_database, signed_headers):
+    path = "/v1/purchases"
+    a, b, event = uuid4(), uuid4(), uuid4()
+    write_inventory(migrated_database, event, [general_zone(capacity=10)])
+    expected = {a: [], b: []}
+    for subject in (a, b, a, b, a):
+        reservation = reserve(
+            migrated_database,
+            event_id=event,
+            customer_id=subject,
+            selection={"zoneCode": "G", "quantity": 1},
+        )
+        response = client.post(
+            path,
+            json=purchase_payload(reservation.id),
+            headers=headers(str(uuid4())) | signed_headers(subject),
+        )
+        assert response.status_code == 201
+        expected[subject].append(response.json())
+    with migrated_database["engine"].begin() as conn:
+        conn.execute(
+            text("UPDATE sales.purchases SET created_at='2026-01-01T00:00:00Z'")
+        )
+    with TestClient(app) as fresh:
+        empty = fresh.get(path, headers=signed_headers(uuid4()))
+        assert empty.status_code == 200
+        assert empty.json() == {"items": [], "nextCursor": None}
+        for subject, other in ((a, b), (b, a)):
+            params = {"limit": 1}
+            for index, purchase in enumerate(
+                sorted(expected[subject], key=lambda p: p["id"], reverse=True)
+            ):
+                response = fresh.get(
+                    path, params=params, headers=signed_headers(subject)
+                )
+                assert response.status_code == 200
+                page = response.json()
+                assert page["items"] == [
+                    purchase | {"createdAt": "2026-01-01T00:00:00Z"}
+                ]
+                cursor = page["nextCursor"]
+                if index == len(expected[subject]) - 1:
+                    assert cursor is None
+                else:
+                    assert cursor
+                    params["cursor"] = cursor
+                    foreign = fresh.get(
+                        path, params=params, headers=signed_headers(other)
+                    )
+                    assert foreign.status_code == 422
+                    assert foreign.json()["code"] == "VALIDATION_ERROR"

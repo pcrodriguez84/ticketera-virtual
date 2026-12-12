@@ -1,3 +1,5 @@
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -26,7 +28,13 @@ from app.infrastructure.db.repositories.purchase_repository import (
     ReservationItemDetail,
     SqlAlchemyPurchaseRepository,
 )
-from app.schemas.purchase import Purchase, PurchaseCreate, Ticket
+from app.schemas.purchase import (
+    Purchase,
+    PurchaseCreate,
+    PurchasePage,
+    PurchasePageQuery,
+    Ticket,
+)
 
 PURCHASE_OPERATION = IdempotencyOperation.PURCHASE_CREATE
 
@@ -452,20 +460,62 @@ def get_purchase(
     if not _can_view_purchase(actor, purchase.customer_id):
         raise AppError(status_code=403, code="FORBIDDEN", message="Insufficient role")
 
-    tickets = [
-        Ticket(
+    return _purchase_views([purchase], repo)[0]
+
+
+def _purchase_views(
+    rows: list[PurchaseModel], repo: SqlAlchemyPurchaseRepository
+) -> list[Purchase]:
+    if not rows:
+        return []
+    tickets = defaultdict(list)
+    for ticket, zone_code in repo.get_tickets_with_zone_codes([row.id for row in rows]):
+        view = Ticket(
             id=ticket.id,
             event_id=ticket.event_id,
             zone_code=zone_code,
-            seat_code=ticket.seat_code,
         )
-        for ticket, zone_code in repo.get_tickets_with_zone_codes(purchase.id)
+        if ticket.seat_code is not None:
+            view.seat_code = ticket.seat_code
+        tickets[ticket.purchase_id].append(view)
+    return [
+        Purchase(
+            id=purchase.id,
+            reservation_id=purchase.reservation_id,
+            customer_id=purchase.customer_id,
+            status=PurchaseStatus(purchase.status),
+            created_at=purchase.created_at,
+            tickets=tickets[purchase.id],
+        )
+        for purchase in rows
     ]
-    return Purchase(
-        id=purchase.id,
-        reservation_id=purchase.reservation_id,
-        customer_id=purchase.customer_id,
-        status=PurchaseStatus(purchase.status),
-        created_at=purchase.created_at,
-        tickets=tickets,
+
+
+def _cursor(anchor: UUID) -> str:
+    return urlsafe_b64encode(anchor.bytes).decode("ascii")
+
+
+def list_my_purchases(
+    actor: AuthenticatedUser,
+    query: PurchasePageQuery,
+    *,
+    repo: SqlAlchemyPurchaseRepository,
+) -> PurchasePage:
+    if "CUSTOMER" not in actor.roles:
+        raise AppError(403, "FORBIDDEN", "Insufficient role")
+    anchor = None
+    if query.cursor is not None:
+        try:
+            anchor = UUID(bytes=urlsafe_b64decode(query.cursor))
+            if _cursor(anchor) != query.cursor:
+                raise ValueError("Non-canonical cursor")
+        except ValueError as exc:
+            raise AppError(422, "VALIDATION_ERROR", "Invalid cursor") from exc
+    rows = repo.list_confirmed(actor.user_id, query.limit + 1, anchor)
+    if rows is None:
+        raise AppError(422, "VALIDATION_ERROR", "Invalid cursor")
+    page = rows[: query.limit]
+    return PurchasePage(
+        items=_purchase_views(page, repo),
+        nextCursor=_cursor(page[-1].id) if len(rows) > query.limit else None,
     )

@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node --test assistant.test.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "yaml": "2.9.1"
+  }
+}
