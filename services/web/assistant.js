@@ -255,8 +255,10 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
       if (generation === session) status.textContent = `Consulta no disponible: ${error.message}`;
     } finally { if (generation === session) lock(false); }
   }
-  form.addEventListener("submit", e => { e.preventDefault(); query("chat", form.elements.message.value.trim()); });
-  byId("recommend").addEventListener("click", () => query("recommendations", form.elements.message.value.trim()));
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    query(form.dataset.mode === "chat" ? "chat" : "recommendations", form.elements.message.value.trim());
+  });
   return { history, purchase, reset() {
     generation++;
     context = [];

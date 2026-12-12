@@ -2,19 +2,24 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-dir=/dev/shm/ticketera-etapa1-$(id -u)
+stage=etapa1
+if [[ ${1:-} == --etapa2 ]]; then stage=etapa2; shift; fi
+dir=/dev/shm/ticketera-$stage-$(id -u)
 action=${1:-help}
 if [[ $action == prepare ]]; then
   web_port=${WEB_PORT:-8081}
   [[ $web_port =~ ^[1-9][0-9]{0,4}$ ]] && ((web_port <= 65535)) || { printf 'WEB_PORT must be an integer between 1 and 65535.\n' >&2; exit 1; }
   mkdir -m 700 "$dir" || { printf 'Active run exists; inspect or clean it first.\n' >&2; exit 1; }
-  python3 - "$dir/run.env" "$web_port" <<'PY'
+  python3 - "$dir/run.env" "$web_port" "$stage" <<'PY'
 import secrets, sys
 with open(sys.argv[1], 'x') as f:
     print('IDENTITY_B6_RUN_ID=' + secrets.token_hex(16), file=f)
     for key in 'EVENT_APP EVENT_MIGRATOR SALES_APP SALES_MIGRATOR EVENT_SECRET SALES_SECRET BROKER_PASSWORD SALES_BROKER_PASSWORD'.split():
         print(key + '=' + secrets.token_hex(32), file=f)
     print('WEB_PORT=' + sys.argv[2], file=f)
+    if sys.argv[3] == 'etapa2':
+        for key in ('ASSISTANT_RUNTIME', 'ASSISTANT_MIGRATOR'):
+            print(key + '=' + secrets.token_hex(32), file=f)
 PY
   printf 'Ephemeral configuration ready (WEB_PORT=%s).\n' "$web_port"; exit
 fi
@@ -32,12 +37,22 @@ if [[ ($action == logs || $action == down) && -z ${SALES_BROKER_PASSWORD:-} ]]; 
   export SALES_BROKER_PASSWORD
 fi
 [[ $IDENTITY_B6_RUN_ID =~ ^[0-9a-f]{32}$ ]]
-project=etapa1-$IDENTITY_B6_RUN_ID
+project=$stage-$IDENTITY_B6_RUN_ID
 export IDENTITY_B6_IMAGE=etapa1-identity:$IDENTITY_B6_RUN_ID IDENTITY_B6_POSTGRES_IMAGE=postgres:17 IDENTITY_B6_PROJECT=$project
 unset COMPOSE_PROFILES COMPOSE_COMPATIBILITY
 dc=(docker compose --env-file "$dir/run.env" -f compose.integration.yaml -p "$project")
+if [[ $stage == etapa2 ]]; then
+  export IDENTITY_B6_POSTGRES_IMAGE=pgvector/pgvector:0.8.1-pg17
+  dc+=(-f compose.etapa2.yaml)
+fi
 case $action in
   validate) "${dc[@]}" --profile smoke config -q ;;
+  build)
+    [[ $stage == etapa2 && ! -e $dir/owned ]]
+    "${dc[@]}" --profile smoke config -q
+    "${dc[@]}" build identity event-service sales-service assistant-service web
+    "${dc[@]}" pull --policy missing postgres-integration grants rabbitmq catalog-redis
+    ;;
   up)
     [[ ! -e $dir/owned ]] || { printf 'Use a fresh run after down.\n' >&2; exit 1; }
     for kind in container network volume; do
@@ -45,18 +60,62 @@ case $action in
       found=$(docker "$kind" ls "${flags[@]}" --filter "name=$project")
       [[ -z $found ]] || { printf 'Resource collision.\n' >&2; exit 1; }
     done
-    touch "$dir/owned"
     "${dc[@]}" --profile smoke config -q
-    "${dc[@]}" build identity event-service sales-service web
-    "${dc[@]}" pull --policy missing postgres-integration rabbitmq
+    if [[ $stage == etapa1 ]]; then
+      "${dc[@]}" build identity event-service sales-service web
+      "${dc[@]}" pull --policy missing postgres-integration rabbitmq
+    fi
+    touch "$dir/owned"
     "${dc[@]}" create --no-build --pull never
-    python3 integration/etapa-1/inspect_run.py
+    python3 integration/etapa-1/inspect_run.py "$stage"
+    if [[ $stage == etapa2 ]]; then
+      "${dc[@]}" up -d --no-build --pull never --no-recreate catalog-redis
+    fi
     "${dc[@]}" up -d --no-build --pull never --no-recreate --wait --wait-timeout 240 outbox expiration sales-consumer web
     ;;
   organizer)
     [[ -e $dir/owned && -n ${ETAPA_G_OWNER_EMAIL:-} ]] || { printf 'Start the demo and set ETAPA_G_OWNER_EMAIL.\n' >&2; exit 1; }
-    "${dc[@]}" run --rm --no-deps -e ETAPA_G_OWNER_EMAIL organizer
+    "${dc[@]}" run -T --rm --no-deps -e ETAPA_G_OWNER_EMAIL organizer
     printf 'Organizer role assigned. Log in again to obtain a new JWT.\n'
+    ;;
+  i4-redis-start)
+    [[ $stage == etapa2 && -e $dir/owned ]]
+    "${dc[@]}" start catalog-redis
+    for _ in $(seq 30); do
+      [[ $("${dc[@]}" ps --format '{{.Health}}' catalog-redis) != healthy ]] || { printf 'Redis healthy.\n'; exit 0; }
+      sleep 1
+    done
+    printf 'Redis did not become healthy.\n' >&2; exit 1
+    ;;
+  demo|i4|i4-cache)
+    [[ $stage == etapa2 && -e $dir/owned ]]
+    [[ $("${dc[@]}" port web 80) == "127.0.0.1:$WEB_PORT" ]]
+    [[ $("${dc[@]}" ps --status running --services web) == web ]]
+    exec 9<"$dir"
+    flock -n 9 || { printf 'Another I4 probe is running.\n' >&2; exit 1; }
+    if [[ $action == i4-cache ]]; then
+      source integration/etapa-2/check-cache.sh
+    else
+      I4_ASSISTANT=$("${dc[@]}" ps -q assistant-service)
+      [[ -n $I4_ASSISTANT ]]
+      export I4_ASSISTANT
+      python3 integration/etapa-2/i4.py "$action" "$dir"
+    fi
+    ;;
+  check)
+    [[ $stage == etapa2 && -e $dir/owned ]]
+    "${dc[@]}" exec -T web nginx -t
+    for service in assistant-service postgres-integration catalog-redis; do
+      [[ $("${dc[@]}" ps --format '{{.Health}}' "$service") == healthy ]] || { printf '%s not healthy.\n' "$service"; exit 1; }
+    done
+    [[ $("${dc[@]}" ps --all --format '{{.ExitCode}}' assistant-migrate) == 0 ]]
+    base="http://127.0.0.1:$WEB_PORT/api/assistant"
+    code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"query":"música"}' "$base/v1/assistant/recommendations")
+    [[ $code == 401 ]]
+    for path in /internal/ /v1/assistant/chat; do
+      [[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X POST "$base$path") == 404 ]]
+    done
+    printf 'PASS nginx, migration, health and Assistant route boundaries\n'
     ;;
   smoke)
     [[ -e $dir/owned ]]
@@ -87,7 +146,7 @@ import re, sys
 for line in sys.stdin:
     service, _, body = line.partition("|")
     guard = re.fullmatch(r"\s*B6 migration guard=([a-z_]+)\s*", body)
-    if re.fullmatch(r"(?:etapa1-[0-9a-f]{32}-)?setup-1", service.strip()) and guard:
+    if re.fullmatch(r"(?:etapa[12]-[0-9a-f]{32}-)?setup-1", service.strip()) and guard:
         print("setup-1 guard=" + guard[1]); continue
     m = re.search(r"\b(InsufficientPrivilege|OperationalError|UndefinedTable|IntegrityError|ValidationError|PermissionError|AMQPConnectionError|expiration_batch_failed|event_consumer_connection_failed|event_message_rejected|ERROR|FATAL|failed|Alembic (?:upgrade|check|current))\b", body)
     if m and re.fullmatch(r"[\w-]+\s*", service): print(service.strip(), m[0])'
@@ -99,8 +158,13 @@ for line in sys.stdin:
         ref=etapa1-$domain:$IDENTITY_B6_RUN_ID
         if docker image inspect "$ref" >/dev/null 2>&1; then docker image rm "$ref"; fi
       done
+      if [[ $stage == etapa2 ]]; then
+        ref=etapa2-assistant:$IDENTITY_B6_RUN_ID
+        if docker image inspect "$ref" >/dev/null 2>&1; then docker image rm "$ref"; fi
+      fi
     fi
+    if [[ $stage == etapa2 ]]; then rm -f "$dir/i4-owner.secret" "$dir/i4-events.json"; fi
     rm -f "$dir/owned" "$dir/run.env"; rmdir "$dir"
     ;;
-  *) printf 'Usage: bash integration/etapa-1/run.sh {prepare|validate|up|organizer|smoke|logs|down}\n' >&2; exit 2 ;;
+  *) printf 'Actions: prepare, validate, up, organizer, smoke, logs, down; Etapa II also requires build before up, and supports check, demo, i4, i4-cache, i4-redis-start.\n' >&2; exit 2 ;;
 esac

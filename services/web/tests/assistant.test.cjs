@@ -45,7 +45,9 @@ async function page(t, handle, roles = ['CUSTOMER']) {
   const by = id => doc.getElementById(id);
   const chatLog = by('chat-log');
   const button = label => [...chatLog.querySelectorAll('button')].find(b => b.textContent === label);
+  // Los casos contractuales de C ejercitan el futuro modo chat solo con fixtures.
   const send = (message = 'Consulta') => {
+    by('chat-form').dataset.mode = 'chat';
     by('chat-form').elements.message.value = message;
     by('chat-form').requestSubmit();
   };
@@ -86,6 +88,8 @@ test('recomendaciones directas con preferencias y carga; el fallo del chat no ge
   assert.ok(p.by('recommend').disabled);
   assert.match(p.by('chat-status').textContent, /Consultando/);
   assert.deepEqual(p.calls.at(-1).body, { query: 'Quiero salir', preferences: ['jazz', 'teatro'], limit: 3 });
+  assert.equal(p.calls.at(-1).path, '/api/assistant/v1/assistant/recommendations');
+  assert.ok(!p.calls.some(call => call.path.endsWith('/chat')));
   assert.equal(p.calls.at(-1).headers.Authorization, 'Bearer test-token');
   waiting.resolve(answer(fixtures.get_recommendations));
   await tick();

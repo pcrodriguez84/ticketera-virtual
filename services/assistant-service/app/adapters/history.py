@@ -1,10 +1,11 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.ports import HistoryUnavailable
+from app.tools.context import ToolContext, ToolError
+from app.tools.reads import SalesReads
 
 
 class _Ticket(BaseModel):
@@ -29,19 +30,13 @@ class _Page(BaseModel):
 
 
 class SalesHistory:
-    def __init__(self, client: httpx.Client):
-        self.client = client
+    def __init__(self, reads: SalesReads):
+        self.reads = reads
 
     def recent(self, subject: UUID, token: str, cid: str) -> list[UUID]:
         try:
-            response = self.client.get(
-                "/v1/purchases",
-                params={"limit": 20},
-                headers={"Authorization": f"Bearer {token}", "X-Correlation-ID": cid},
-            )
-            if response.status_code != 200:
-                raise HistoryUnavailable
-            page = _Page.model_validate(response.json())
+            ctx = ToolContext(subject, frozenset({"CUSTOMER"}), token, cid)
+            page = _Page.model_validate(self.reads.get_my_history({"limit": 20}, ctx))
             if any(p.customerId != subject for p in page.items):
                 raise HistoryUnavailable
             # Una compra no pesa más por tener varios tickets del mismo evento.
@@ -50,5 +45,5 @@ class SalesHistory:
                 for p in page.items
                 for event in dict.fromkeys(t.eventId for t in p.tickets)
             ]
-        except (httpx.HTTPError, ValueError):
+        except (ToolError, ValueError):
             raise HistoryUnavailable from None

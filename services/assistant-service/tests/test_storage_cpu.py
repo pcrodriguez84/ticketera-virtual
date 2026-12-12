@@ -44,6 +44,7 @@ def database():
     ):
         with psycopg.connect(dsn, user="admin") as admin:
             assert admin.info.server_version // 10000 == 17
+            admin.execute("REVOKE ALL ON DATABASE postgres FROM PUBLIC")
             admin.execute((SERVICE / "migrations/provision.sql").read_text())
             for schema in ["identity", "events", "sales"]:
                 admin.execute(f"CREATE SCHEMA {schema}")

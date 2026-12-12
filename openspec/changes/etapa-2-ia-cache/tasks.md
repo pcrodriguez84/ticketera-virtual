@@ -26,5 +26,5 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 
 ## 4. I — Integración coordinada
 - [ ] 4.1 I-01 Integrar proxy, variables, grants y Compose revisados por productores/consumidores; demostrar arranque y mismo contrato contra fixtures y servicios reales.
-- [ ] 4.2 I-02 Ejecutar recorrido completo desde Nginx con cliente autenticado hasta ticket e historial en otro navegador; conservar evidencias sin JWT o datos privados.
+- [x] 4.2 I-02 Ejecutar recorrido completo desde Nginx con cliente autenticado hasta ticket e historial en otro navegador; conservar evidencias sin JWT o datos privados.
 - [ ] 4.3 I-03 Registrar pruebas con fallos independientes de Redis, Sales y LLM y regresión de Etapa I; revisar PR de cada bloque hacia `test` y anexar resultados y limitaciones para la entrega.

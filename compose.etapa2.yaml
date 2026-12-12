@@ -1,0 +1,60 @@
+# Overlay de datos sobre compose.integration.yaml para una corrida nueva de Etapa II.
+services:
+  postgres-integration:
+    image: pgvector/pgvector:0.8.1-pg17
+  domains:
+    environment:
+      PROVISION_ASSISTANT: '1'
+      ASSISTANT_MIGRATOR: ${ASSISTANT_MIGRATOR:?}
+      ASSISTANT_RUNTIME: ${ASSISTANT_RUNTIME:?}
+    volumes:
+      - ./services/assistant-service/migrations/provision.sql:/jobs/assistant-provision.sql:ro
+  assistant-migrate:
+    image: etapa1-sales:${IDENTITY_B6_RUN_ID:?}
+    # Alembic + psycopg ya disponibles; este job no necesita pesos ni credenciales Sales.
+    user: '65534:65534'
+    read_only: true
+    networks: [isolated]
+    depends_on: {domains: {condition: service_completed_successfully}}
+    volumes:
+      - ./services/assistant-service/alembic.ini:/jobs/assistant/alembic.ini:ro
+      - ./services/assistant-service/migrations:/jobs/assistant/migrations:ro
+    environment:
+      ASSISTANT_MIGRATION_URL: postgresql://assistant_migrator:${ASSISTANT_MIGRATOR:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+    command: [alembic, -c, /jobs/assistant/alembic.ini, upgrade, head]
+  catalog-redis:
+    extends: {file: ./services/event-service/compose.catalog-cache.yaml, service: catalog-redis}
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+  event-service:
+    extends: {file: ./services/event-service/compose.catalog-cache.yaml, service: event-service-api}
+    networks: [isolated, catalog_cache]
+  assistant-service:
+    image: etapa2-assistant:${IDENTITY_B6_RUN_ID:?}
+    build: ./services/assistant-service
+    networks: [isolated]
+    depends_on:
+      assistant-migrate: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+      event-service: {condition: service_healthy}
+      sales-service: {condition: service_healthy}
+    environment:
+      ASSISTANT_DATABASE_URL: postgresql://assistant_runtime:${ASSISTANT_RUNTIME:?}@postgres-integration/identity_b6_test_${IDENTITY_B6_RUN_ID:?}
+      ASSISTANT_EVENT_BASE_URL: http://event-service:8000
+      ASSISTANT_SALES_BASE_URL: http://sales-service:8000
+      ASSISTANT_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
+      ASSISTANT_SYNC_INTERVAL_SECONDS: ${ASSISTANT_SYNC_INTERVAL_SECONDS:-300}
+      HF_HUB_OFFLINE: '1'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+  web:
+    depends_on:
+      assistant-service: {condition: service_healthy}
+    volumes:
+      - ./integration/etapa-2/assistant.nginx.conf:/etc/nginx/routes/assistant.conf:ro
+
+networks:
+  catalog_cache: {internal: true}

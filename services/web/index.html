@@ -207,12 +207,11 @@
 
     <section id="chatbot-etapa-2" class="panel" aria-labelledby="chat-title" hidden>
       <h2 id="chat-title">Asistente de entradas</h2>
-      <p class="muted">Consultá eventos o pedí una propuesta. Reservar y comprar requieren confirmaciones separadas.</p>
-      <form id="chat-form">
-        <label>Tu consulta<textarea name="message" required maxlength="2000" rows="2"></textarea></label>
+      <p class="muted">Buscá recomendaciones según tus preferencias y compras. El chat y sus propuestas estarán disponibles cuando se integre el RAG. Para reservar o comprar, usá el catálogo.</p>
+      <form id="chat-form" data-mode="recommendations">
+        <label>Tu consulta<textarea name="message" required maxlength="500" rows="2"></textarea></label>
         <div class="actions">
-          <button type="submit">Enviar mensaje</button>
-          <button type="button" id="recommend" class="secondary">Buscar recomendaciones</button>
+          <button type="submit" id="recommend">Buscar recomendaciones</button>
         </div>
         <label>Preferencias para recomendaciones (opcional, separadas por comas)
           <input name="preferences" maxlength="1209" placeholder="Jazz, teatro" />

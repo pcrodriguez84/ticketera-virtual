@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir torch==2.8.0 --index-url https://download.pytorch
     && chmod -R a+rX "$ASSISTANT_MODEL_CACHE_DIR"
 ENV HF_HUB_OFFLINE=1
 USER 65534:65534
+# Fallar durante la preparación si el snapshot no es utilizable por el runtime.
+RUN --network=none python -c "import os; from app.adapters.embeddings import SentenceEncoder; assert len(SentenceEncoder(os.environ['ASSISTANT_MODEL_CACHE_DIR']).encode('música')) == 384"
 EXPOSE 8004
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
     CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8004/health', timeout=3).close()"

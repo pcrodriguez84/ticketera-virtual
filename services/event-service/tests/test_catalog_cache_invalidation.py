@@ -121,6 +121,32 @@ class ReadySales:
         return InventoryReadiness(event_id=event_id, ready=True)
 
 
+def test_pg_origin_during_redis_outage(pg_repo, redis_env):
+    repo, _ = pg_repo
+    published = repo.create(_record())
+    cache = RedisCatalogCache(redis_env["client"], 30)
+    metrics = CatalogMetrics()
+
+    def catalog():
+        return events.list_events(
+            page=1,
+            page_size=20,
+            mine=False,
+            actor=None,
+            repo=repo,
+            cache=cache,
+            metrics=metrics,
+        )
+
+    cold = catalog()
+    assert [item.id for item in cold.items] == [published.id]
+    assert catalog() == cold
+    assert (metrics.misses, metrics.hits, metrics.origin_reads) == (1, 1, 1)
+    _stop_redis(redis_env["process"])
+    assert catalog() == cold
+    assert metrics.errors >= 1 and metrics.origin_reads == 2
+
+
 def test_ttl_expires_and_next_request_refills(redis_env):
     cache = RedisCatalogCache(redis_env["client"], 1)
     record = _record()

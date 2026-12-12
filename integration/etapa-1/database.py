@@ -1,6 +1,7 @@
 """Hand off the two empty B6 decoy schemas after Identity's guarded migration."""
 
 import os
+from pathlib import Path
 
 import psycopg
 from psycopg import sql
@@ -33,6 +34,11 @@ def main():
             conn.execute(sql.SQL('REVOKE USAGE ON SCHEMA {} FROM {}').format(ns, sql.Identifier('identity_migrator_' + run)))
             conn.execute(sql.SQL('ALTER SCHEMA {} OWNER TO {}').format(ns, migrator))
             conn.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(ns, runtime))
+        if os.environ.get('PROVISION_ASSISTANT') == '1':
+            conn.execute(Path('/jobs/assistant-provision.sql').read_text())
+            for name in ('assistant_migrator', 'assistant_runtime'):
+                conn.execute(sql.SQL('ALTER ROLE {} PASSWORD {}').format(
+                    sql.Identifier(name), sql.Literal(os.environ[name.upper()])))
 
 
 if __name__ == '__main__':
