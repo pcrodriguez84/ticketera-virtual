@@ -1,0 +1,10 @@
+**
+!app/
+!app/**
+!scripts/
+!scripts/preload_model.py
+!migrations/
+!migrations/**
+!alembic.ini
+!pyproject.toml
+**/__pycache__/
