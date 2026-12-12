@@ -2,6 +2,7 @@ import json
 import logging
 import sys
 import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -77,6 +78,7 @@ def _log_request(
 ) -> None:
     settings = getattr(request.app.state, "settings", None)
     service_name = getattr(settings, "service_name", "event-service")
+    metrics = getattr(request.state, "catalog_metrics", None)
     logging.getLogger(REQUEST_LOGGER_NAME).info(
         "http_request",
         extra={
@@ -87,6 +89,7 @@ def _log_request(
                 "path": request.url.path,
                 "statusCode": status_code,
                 "durationMs": duration_ms,
+                **({"catalog": asdict(metrics)} if metrics is not None else {}),
             }
         },
     )

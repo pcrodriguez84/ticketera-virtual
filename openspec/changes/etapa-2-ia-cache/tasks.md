@@ -11,10 +11,10 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 - [ ] 1.6 A-06 Documentar configuración y ejemplos de proveedor real y degradado; comprobar trazas sin secretos y llamadas al registro simulado conformes al esquema.
 
 ## 2. B — Redis y experimento
-- [ ] 2.1 B-01 Preparar dataset y carga repetible; entregar comando y medición base sin caché con contador de lecturas al origen.
-- [ ] 2.2 B-02 Incorporar caché con TTL y claves por página/tamaño; probar igualdad de cuerpos con Redis frío, caliente y apagado.
-- [ ] 2.3 B-03 Invalidar tras commit e implementar bypass; verificar concurrencia de lector/escritor, token inválido con caché caliente, mine=true, timeout Redis y ausencia de claves privadas.
-- [ ] 2.4 B-04 Publicar datos crudos de tres corridas por modo y cálculo reproducible de p95; informar si se alcanzó el objetivo experimental del 20 %, sin ajustar el criterio al resultado.
+- [x] 2.1 B-01 Preparar dataset y carga repetible; entregar comando y medición base sin caché con contador de lecturas al origen.
+- [x] 2.2 B-02 Incorporar caché con TTL y claves por página/tamaño; probar igualdad de cuerpos con Redis frío, caliente y apagado.
+- [x] 2.3 B-03 Invalidar tras commit e implementar bypass; verificar concurrencia de lector/escritor, token inválido con caché caliente, mine=true, timeout Redis y ausencia de claves privadas.
+- [x] 2.4 B-04 Publicar datos crudos de tres corridas por modo y cálculo reproducible de p95; informar si se alcanzó el objetivo experimental del 20 %, sin ajustar el criterio al resultado.
 
 ## 3. C — Herramientas, Sales y web
 - [ ] 3.1 C-01 Exponer GET de historial propio en Sales; probar dos clientes con fechas empatadas, páginas sin duplicados, cursor ajeno/inválido, sin sesión y lista vacía desde otro navegador.

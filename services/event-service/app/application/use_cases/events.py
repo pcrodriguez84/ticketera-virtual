@@ -2,8 +2,10 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.api.deps import AuthenticatedUser
+from app.application.ports.catalog_cache import CatalogCache, CatalogCacheError
 from app.application.ports.event_repository import EventRecord, EventRepository
 from app.application.ports.sales_readiness import SalesReadinessClient
+from app.core.catalog_metrics import CatalogMetrics
 from app.core.errors import AppError
 from app.domain.event import EventStatus, validate_event_window
 from app.domain.outbox import OutboxMessageRecord, OutboxStatus
@@ -93,22 +95,49 @@ def list_events(
     mine: bool,
     actor: AuthenticatedUser | None,
     repo: EventRepository,
+    cache: CatalogCache | None = None,
+    metrics: CatalogMetrics | None = None,
 ) -> EventList:
+    metrics = metrics or CatalogMetrics()
+    generation = None
+    if cache is not None and not mine and actor is None:
+        try:
+            generation = cache.current_generation()
+            cached = cache.get(generation, page, page_size)
+            if cached is not None:
+                metrics.hits += 1
+                return cached
+            metrics.misses += 1
+        except CatalogCacheError:
+            # Avoid another Redis call in this request after a failed lookup.
+            generation = None
+            metrics.errors += 1
+    else:
+        metrics.bypass += 1
+
     if mine:
         if actor is None:
             raise AppError(
                 status_code=401, code="UNAUTHORIZED", message="Authentication required"
             )
+        metrics.origin_reads += 1
         records, total = repo.list_by_owner(actor.user_id, page, page_size)
     else:
+        metrics.origin_reads += 1
         records, total = repo.list_published(page, page_size)
 
-    return EventList(
+    listing = EventList(
         items=[_to_schema(r) for r in records],
         page=page,
         pageSize=page_size,
         total=total,
     )
+    if cache is not None and generation is not None:
+        try:
+            cache.put(generation, listing)
+        except CatalogCacheError:
+            metrics.errors += 1  # The authoritative read already succeeded.
+    return listing
 
 
 def get_event(
@@ -189,6 +218,8 @@ def publish_event(
     sales_readiness: SalesReadinessClient,
     *,
     correlation_id: str,
+    cache: CatalogCache | None = None,
+    metrics: CatalogMetrics | None = None,
 ) -> Event:
     record = repo.get_by_id(event_id)
     if record is None:
@@ -264,6 +295,13 @@ def publish_event(
         outbox_message=outbox_message,
     )
     if published is not None:
+        if cache is not None:
+            metrics = metrics or CatalogMetrics()
+            try:
+                cache.invalidate()
+                metrics.invalidations += 1
+            except CatalogCacheError:
+                metrics.errors += 1  # PostgreSQL already committed.
         return _to_schema(published)
 
     current = repo.get_by_id(event_id)

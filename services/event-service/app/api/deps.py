@@ -6,9 +6,11 @@ from fastapi import Depends, Header, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from app.application.ports.catalog_cache import CatalogCache
 from app.application.ports.event_repository import EventRepository
 from app.application.ports.sales_readiness import SalesReadinessClient
 from app.application.ports.service_token_provider import ServiceTokenProvider
+from app.core.catalog_metrics import CatalogMetrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, new_correlation_id
 from app.infrastructure.auth.jwt import JWTVerifier
@@ -145,6 +147,22 @@ def get_event_repository(session: DbSessionDep) -> EventRepository:
 
 
 EventRepositoryDep = Annotated[EventRepository, Depends(get_event_repository)]
+
+
+def get_catalog_cache(request: Request) -> CatalogCache | None:
+    return getattr(request.state, "catalog_cache", None)
+
+
+CatalogCacheDep = Annotated[CatalogCache | None, Depends(get_catalog_cache)]
+
+
+def get_catalog_metrics(request: Request) -> CatalogMetrics:
+    metrics = CatalogMetrics()
+    request.state.catalog_metrics = metrics
+    return metrics
+
+
+CatalogMetricsDep = Annotated[CatalogMetrics, Depends(get_catalog_metrics)]
 
 
 def get_service_token_provider(request: Request) -> ServiceTokenProvider:
