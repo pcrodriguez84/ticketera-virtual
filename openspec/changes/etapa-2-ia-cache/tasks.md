@@ -17,12 +17,12 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 - [ ] 2.4 B-04 Publicar datos crudos de tres corridas por modo y cálculo reproducible de p95; informar si se alcanzó el objetivo experimental del 20 %, sin ajustar el criterio al resultado.
 
 ## 3. C — Herramientas, Sales y web
-- [ ] 3.1 C-01 Exponer GET de historial propio en Sales; probar dos clientes con fechas empatadas, páginas sin duplicados, cursor ajeno/inválido, sin sesión y lista vacía desde otro navegador.
-- [ ] 3.2 C-02 Registrar siete handlers con `register_tools`; sustituir dobles de Event/Sales por HTTP, probar errores correlacionados y rechazar nombres, identidades o argumentos no declarados.
-- [ ] 3.3 C-03 Preparar borradores persistentes con datos autoritativos; probar cantidad/asientos, titular y vencimiento sin invocar escrituras de Sales.
-- [ ] 3.4 C-04 Implementar confirmación separada con replay; verificar otra identidad, cambio de condiciones, doble clic, timeout tras commit y recuperación tras reinicio sin duplicar reserva, compra ni tickets.
-- [ ] 3.5 C-05 Integrar el frontend con Assistant simulado; probar tarjetas, cancelación, dos confirmaciones, precio no informado, recuperación de resultado desconocido y texto no interpretado como HTML.
-- [ ] 3.6 C-06 Documentar el flujo y sus límites con ejemplos reproducibles contra APIs reales; comprobar que ningún prompt ni llamado de herramienta puede confirmar.
+- [x] 3.1 C-01 Exponer GET de historial propio en Sales; probar dos clientes con fechas empatadas, páginas sin duplicados, cursor ajeno/inválido, sin sesión y lista vacía desde otro navegador.
+- [x] 3.2 C-02 Registrar siete handlers con `register_tools`; sustituir dobles de Event/Sales por HTTP, probar errores correlacionados y rechazar nombres, identidades o argumentos no declarados.
+- [x] 3.3 C-03 Preparar borradores persistentes con datos autoritativos; probar cantidad/asientos, titular y vencimiento sin invocar escrituras de Sales.
+- [x] 3.4 C-04 Implementar confirmación separada con replay; verificar otra identidad, cambio de condiciones, doble clic, timeout tras commit y recuperación tras reinicio sin duplicar reserva, compra ni tickets.
+- [x] 3.5 C-05 Integrar el frontend con Assistant simulado; probar tarjetas, cancelación, dos confirmaciones, precio no informado, recuperación de resultado desconocido y texto no interpretado como HTML.
+- [x] 3.6 C-06 Documentar el flujo y sus límites con ejemplos reproducibles contra APIs reales; comprobar que ningún prompt ni llamado de herramienta puede confirmar.
 
 ## 4. I — Integración coordinada
 - [ ] 4.1 I-01 Integrar proxy, variables, grants y Compose revisados por productores/consumidores; demostrar arranque y mismo contrato contra fixtures y servicios reales.
