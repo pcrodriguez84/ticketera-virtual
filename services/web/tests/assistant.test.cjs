@@ -45,9 +45,8 @@ async function page(t, handle, roles = ['CUSTOMER']) {
   const by = id => doc.getElementById(id);
   const chatLog = by('chat-log');
   const button = label => [...chatLog.querySelectorAll('button')].find(b => b.textContent === label);
-  // Los casos contractuales de C ejercitan el futuro modo chat solo con fixtures.
   const send = (message = 'Consulta') => {
-    by('chat-form').dataset.mode = 'chat';
+    by('chat-tab').click();
     by('chat-form').elements.message.value = message;
     by('chat-form').requestSubmit();
   };
@@ -82,21 +81,26 @@ test('tarjetas y avisos como texto, historial propio paginado y consulta por ID'
 test('recomendaciones directas con preferencias y carga; el fallo del chat no genera tarjetas', async t => {
   const waiting = later();
   const p = await page(t, ({ path }) => path.endsWith('/recommendations') ? waiting.promise : path.endsWith('/chat') ? answer(null, 503) : undefined);
-  p.by('chat-form').elements.message.value = 'Quiero salir';
-  p.by('chat-form').elements.preferences.value = 'jazz, teatro';
+  p.by('search-form').elements.message.value = 'Quiero salir';
+  p.by('search-form').elements.preferences.value = 'jazz, teatro';
   p.by('recommend').click();
   assert.ok(p.by('recommend').disabled);
-  assert.match(p.by('chat-status').textContent, /Consultando/);
+  assert.match(p.by('search-status').textContent, /Consultando/);
   assert.deepEqual(p.calls.at(-1).body, { query: 'Quiero salir', preferences: ['jazz', 'teatro'], limit: 3 });
   assert.equal(p.calls.at(-1).path, '/api/assistant/v1/assistant/recommendations');
   assert.ok(!p.calls.some(call => call.path.endsWith('/chat')));
   assert.equal(p.calls.at(-1).headers.Authorization, 'Bearer test-token');
   waiting.resolve(answer(fixtures.get_recommendations));
   await tick();
-  const content = p.chatLog.textContent;
+  const content = p.by('search-log').textContent;
+  assert.ok(content.includes(fixtures.get_recommendations.items[0].title));
   p.send(); await tick();
-  assert.equal(p.chatLog.textContent, content);
+  assert.equal(p.chatLog.textContent, '');
+  assert.ok(p.by('search-panel').hidden);
   assert.match(p.by('chat-status').textContent, /no disponible/);
+  p.by('search-tab').click();
+  assert.equal(p.by('search-log').textContent, content);
+  assert.ok(p.by('chat-panel').hidden);
 });
 
 test('descartar no escribe; una propuesta vencida no habilita confirmar', async t => {
@@ -110,6 +114,24 @@ test('descartar no escribe; una propuesta vencida no habilita confirmar', async 
   p.send(); await tick();
   assert.ok(p.button('Confirmar compra').disabled);
   assert.equal(p.calls.filter(c => c.method === 'POST' && !c.path.endsWith('/chat')).length, 0);
+});
+
+test('chat en curso no bloquea buscar; reintento y pestañas conservan ambas vistas', async t => {
+  const delayed = later(); let chats = 0;
+  const p = await page(t, ({ path }) => path.endsWith('/recommendations') ? answer(fixtures.get_recommendations) :
+    path.endsWith('/chat') ? (++chats === 1 ? delayed.promise : answer({ ...chat(), warnings: ['LLM_UNAVAILABLE'] })) : undefined);
+  p.send('jazz');
+  assert.match(p.by('chat-status').textContent, /Consultando/);
+  p.by('search-tab').click(); p.by('search-form').elements.message.value = 'jazz'; p.by('recommend').click(); await tick();
+  assert.ok(p.by('search-log').textContent.includes(fixtures.get_recommendations.items[0].reason));
+  delayed.resolve(answer(null, 503)); await tick();
+  p.by('chat-tab').click(); p.by('chat-status').querySelector('button').click(); await tick();
+  assert.deepEqual(p.calls.filter(c => c.path.endsWith('/chat')).map(c => c.body), [{message:'jazz'}, {message:'jazz'}]);
+  p.by('search-tab').click(); p.by('chat-tab').click();
+  assert.match(p.chatLog.textContent, /Modo degradado/);
+  assert.equal(p.chatLog.querySelector('.chat-user').textContent, 'Vos: jazz');
+  p.by('logout-button').click();
+  assert.equal(p.by('search-log').textContent + p.chatLog.textContent, '');
 });
 
 test('dos consentimientos independientes; doble clic y recuperación del mismo actionId', async t => {

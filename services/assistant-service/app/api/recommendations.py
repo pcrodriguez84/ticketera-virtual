@@ -51,10 +51,11 @@ def configure_http(app: FastAPI):
         elapsed = (perf_counter() - start) * 1000
         response.headers["X-Correlation-ID"] = cid
         response.headers["Server-Timing"] = f"assistant;dur={elapsed:.2f}"
-        if request.url.path == "/v1/assistant/recommendations":
+        if request.url.path in {"/v1/assistant/recommendations", "/v1/assistant/chat"}:
             response.headers["Cache-Control"] = "private, no-store"
             log.info(
-                "recommend status=%d latency_ms=%.2f correlation=%s",
+                "%s status=%d latency_ms=%.2f correlation=%s",
+                request.url.path.rsplit("/", 1)[1],
                 response.status_code,
                 elapsed,
                 cid,

@@ -72,6 +72,12 @@
       cursor: pointer;
     }
     button.secondary { background: #454d70; }
+    [role=tablist] { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    [role=tab][aria-selected=false] { background: #454d70; }
+    #search-tab[aria-selected=true], #recommend { background: #315fa8; }
+    #chat-tab[aria-selected=true], #chat-form button { background: #24745a; }
+    .chat-user, .chat-answer { padding: .6rem; border-left: 3px solid #729dea; white-space: pre-wrap; }
+    .chat-answer { border-color: #55bc96; }
     button:disabled { cursor: wait; opacity: 0.6; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
     .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
@@ -205,20 +211,36 @@
       </div>
     </section>
 
-    <section id="chatbot-etapa-2" class="panel" aria-labelledby="chat-title" hidden>
-      <h2 id="chat-title">Asistente de entradas</h2>
-      <p class="muted">Buscá recomendaciones según tus preferencias y compras. El chat y sus propuestas estarán disponibles cuando se integre el RAG. Para reservar o comprar, usá el catálogo.</p>
-      <form id="chat-form" data-mode="recommendations">
+    <section id="chatbot-etapa-2" class="panel" aria-label="Descubrí eventos" hidden>
+      <div role="tablist" aria-label="Descubrí eventos">
+        <button id="search-tab" type="button" role="tab" aria-selected="true" aria-controls="search-panel">Buscador semántico</button>
+        <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1">Chatbot IA</button>
+      </div>
+      <div role="tabpanel" id="search-panel" aria-labelledby="search-tab">
+      <h2>Encontrá tu próximo evento</h2>
+      <p class="muted">Recomendaciones personalizadas sin IA generativa</p>
+      <form id="search-form">
         <label>Tu consulta<textarea name="message" required maxlength="500" rows="2"></textarea></label>
         <div class="actions">
-          <button type="submit" id="recommend">Buscar recomendaciones</button>
+          <button type="submit" id="recommend">Buscar</button>
         </div>
         <label>Preferencias para recomendaciones (opcional, separadas por comas)
           <input name="preferences" maxlength="1209" placeholder="Jazz, teatro" />
         </label>
       </form>
-      <p id="chat-status" class="status" role="status"></p>
+      <p id="search-status" class="status" role="status"></p>
+      <div id="search-log" aria-live="polite"></div>
+      </div>
+      <div role="tabpanel" id="chat-panel" aria-labelledby="chat-tab" hidden>
+      <h2>Asistente inteligente</h2>
+      <p class="muted">RAG + Google Gemini</p>
       <div id="chat-log" role="log" aria-label="Conversación"></div>
+      <form id="chat-form">
+        <label>Tu mensaje<textarea name="message" required maxlength="2000" rows="2"></textarea></label>
+        <button type="submit">Enviar</button>
+      </form>
+      <p id="chat-status" class="status" role="status"></p>
+      </div>
     </section>
   </main>
 

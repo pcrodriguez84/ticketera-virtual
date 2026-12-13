@@ -102,3 +102,102 @@ El arranque con inspección de recursos antes de migrar corresponde a I3. Se con
 - **I-03:** Redis tiene prueba de caída real; faltan fallos independientes de Sales y LLM, la regresión final de Etapa I y la revisión de PR por bloque.
 
 **Cierre:** este incremento solo actualiza bitácora y casillas de OpenSpec. No se modificó código funcional, no se reconstruyeron imágenes, se conservaron el entorno y los datos de demostración, y no se hicieron commits ni push. El siguiente paso (RAG/LLM) queda fuera de I4.
+
+## A6 — Adaptador LLM (13/12/2026)
+
+Base: `integration/etapa-2`, `2f6a7a3`. Tiempo aproximado: 4 minutos. Archivos bajo `services/assistant-service/`, además de esta bitácora:
+
+- `app/ports/llm.py`: puerto asíncrono con fuentes públicas (ID de evento y título); devuelve texto con métricas opcionales o indisponibilidad con causa. A7 deberá construir las fuentes desde resultados verificados y validar las referencias de salida. El puerto no recibe mensajes brutos, contexto de autenticación, historial ni un ejecutor de herramientas.
+- `app/adapters/gemini.py`, `app/infrastructure/config.py` y `app/bootstrap.py`: adaptador HTTPX compuesto como `app.state.llm`. `ASSISTANT_LLM_PROVIDER=disabled` (predeterminado) da indisponibilidad determinista sin red; `gemini` habilita generación con `GEMINI_API_KEY` del entorno. `ASSISTANT_LLM_MODEL=gemini-3.5-flash-lite`, `ASSISTANT_LLM_TIMEOUT_SECONDS=8` (plazo total y timeout HTTP) y `ASSISTANT_LLM_MAX_OUTPUT_TOKENS=256` son los valores iniciales. Origen HTTPS fijo, sin redirecciones ni reintentos; la clave va solo en cabecera. Se distinguen falta de clave, timeout, cuota, error HTTP/transporte y respuesta inválida. Las trazas del adaptador contienen proveedor, modelo, resultado, latencia y correlación.
+- **Transporte controlado:** `tests/test_gemini.py`, 18 pruebas aprobadas con `.venv/bin/python -m pytest -q tests/test_gemini.py`. Incluyen contrato HTTP, métricas presentes/ausentes, fallos del proveedor, plazo total, no envío en degradación y comprobación de logs con centinelas ficticios.
+- **Proveedor real:** desde el Dev Container, `.venv/bin/python -m scripts.smoke_gemini` (`scripts/smoke_gemini.py`) realizó un POST con un evento ficticio. Gemini devolvió texto con `finishReason=STOP`: **79 tokens de entrada, 42 de salida, 121 totales**. No se conservó el texto ni la credencial. Esta evidencia no prueba conectividad desde el contenedor de ejecución de Assistant.
+- **Validaciones:** Ruff check/formato del Python tocado, `git diff --check` y `openspec validate etapa-2-ia-cache --strict` conformes. Sin regresión general ni operaciones sobre Docker o datos.
+
+**Estado de cierre:** A7 integró el puerto con chat, verificación de citas, plantilla `LLM_UNAVAILABLE` y registro local autorizado. A8/A8.2 comprobaron la configuración real y degradada dentro del contenedor con `gemini-3.5-flash-lite`, métricas correlacionadas sin exponer la clave y el fallback `LLM_UNAVAILABLE`. A-06 queda completa; `tasks.md` cierra en 17/19 y mantiene abiertas I-01 e I-03.
+
+## A7 — Chat RAG (13/12/2026)
+
+`POST /v1/assistant/chat` recibe `ChatInput`, verifica el JWT CUSTOMER y devuelve mensaje, tarjetas, warnings y correlación con `Cache-Control: private, no-store` y `Server-Timing`. Ejemplo autenticado: `{"message":"¿Dónde es el concierto de piano?","context":[]}`. El registro local invoca `get_recommendations` (MiniLM, pgvector, ranking y revalidación pública existentes). Para fechas ISO, sede o preguntas de cuándo/dónde, se consulta además el detalle vigente. Los títulos entre comillas se contrastan literalmente; una fecha ISO se compara con el día de inicio informado por Event. Un conjunto vacío o sin coincidencia comprobable se explica sin generar. Las demás sugerencias se identifican como afinidad, sin prometer restricciones exactas ni stock.
+
+**Decisión de privacidad y fundamentación.** Bastan hasta tres IDs públicos y los primeros 160 caracteres de cada título para generar la presentación. Fecha, sede, tarjetas y títulos completos se completan en servidor. Al proveedor se indica el idioma de presentación (español por defecto; detección simple de inglés), sin enviar el mensaje, los turnos del navegador, las razones de personalización ni datos del cliente. Gemini produce una introducción de vocabulario cerrado y citas estructuradas. El servidor comprueba forma, vocabulario y pertenencia de cada cita: ni una referencia válida permite adjuntar texto libre sobre precios o ventas. Si falla esa comprobación, hay timeout, 429 o proveedor desactivado, se muestran las fuentes verificadas con `LLM_UNAVAILABLE`.
+
+**Herramientas.** Historial (`mis compras`), detalle (`evento <UUID>`), disponibilidad (`disponibilidad <UUID>`) y preparación (`reservar <UUID> zona PISTA cantidad 1`, `comprar reserva <UUID>`) pasan por el registro tipado con sujeto y bearer de la petición. Un pedido incompleto requiere más datos. El chat no tiene acceso al ejecutor de confirmaciones. Es de un turno: `context` se valida por contrato, no se usa para resolver identidades, pronombres ni consentimientos. La búsqueda usa hasta 500 caracteres por el contrato de `get_recommendations`; no es una búsqueda exhaustiva de fechas o ciudades.
+
+**Archivos de Assistant Service:** `app/application/chat.py`, `app/api/chat.py`, `app/api/recommendations.py` y `app/bootstrap.py` (caso de uso, endpoint y observabilidad); `app/ports/llm.py` y `app/adapters/gemini.py` (modo de presentación citada); `tests/test_chat.py`, `tests/test_chat_semantic.py` y `scripts/smoke_chat.py` (evidencia). `tests/test_i1_wiring.py` actualiza únicamente la expectativa obsoleta de chat inexistente. Fuera del servicio: esta bitácora y `tasks.md`.
+
+**Pruebas focalizadas: 13 aprobadas**, una advertencia heredada de Starlette/TestClient. Comando desde el servicio: `ASSISTANT_TEST_PG_BIN="$PWD/.venv/pgtest/usr/lib/postgresql/17/bin" ASSISTANT_MODEL_CACHE_DIR="$PWD/.venv/models" HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 .venv/bin/python -m pytest -q tests/test_chat.py tests/test_chat_semantic.py`.
+
+- 12 casos con JWT RS256, registro y caso de uso reales, catálogo/índice y transporte del proveedor controlados. Se probaron sesión, rol y cuerpos inválidos, dos clientes, proyección pública enviada, rechazo de citas inventadas y afirmaciones libres, restricciones sin evidencia, herramientas, intento de confirmación, timeout, 429, 503 y degradado sin proveedor.
+- 1 caso con **MiniLM CPU offline y pgvector reales** en PostgreSQL 17 temporal, JWKS y servicios de lectura de prueba: una consulta en inglés sobre piano clásico recuperó `Concierto de piano clásico` primero y el mensaje degradado citó su ID. Sin acceso a datos de demostración.
+- **Gemini real, desde el Dev Container:** `.venv/bin/python -m scripts.smoke_chat`. Dos llamadas a `gemini-3.5-flash-lite` a través del caso de uso con recuperación ficticia. Español: **983 ms, 84/62/146 tokens** (entrada/salida/total); inglés: **1722 ms, 84/49/133 tokens**. Ambas presentaciones pasaron la validación de citas sin fallback. No se almacenaron cuerpos ni claves.
+
+Ruff check y formato, `git diff --check` y validación estricta conformes. **A-05 completa, 16/19 al cerrar A7**: se suma la evidencia del chat a la de recomendaciones ya integrada. A-06 se cerró posteriormente en A8/A8.2 al comprobar la configuración real/degradada en el contenedor; estado final **17/19**. I-01 e I-03 continúan pendientes. Sin regresión general, cambios de frontend ni operaciones sobre el despliegue. Tiempo aproximado: 9 minutos.
+
+## A8 — Frontend dual y preparación del despliegue (13/12/2026)
+
+**Decisión aprobada por Pablo:** dos pestañas independientes sobre el mismo Assistant, MiniLM, índice pgvector y catálogo. El buscador llama solo a recomendaciones y muestra los motivos y señales recibidos. El chat llama a `/chat`, muestra citas, tarjetas, carga, reintento y degradación por respuesta. Cambiar de pestaña conserva ambas vistas en memoria; cambiar de sesión las limpia. Se reutilizan las tarjetas, la confirmación humana y la protección contra respuestas tardías. No hay cambios de ranking, contenido enviado al proveedor ni contrato externo.
+
+**Archivos A8:** `services/web/{index.html,assistant.js,tests/assistant.test.cjs}`; `integration/etapa-2/assistant.nginx.conf` (ruta exacta adicional); `compose.etapa2.yaml`, `compose.etapa2.gemini.yaml`, `services/assistant-service/Dockerfile.a8`, `integration/etapa-1/run.sh`, `integration/etapa-2/{a8.sh,mount_key.py,compare_a8.py}` (actualización incremental y sonda); `services/assistant-service/{app/infrastructure/config.py,app/adapters/gemini.py,tests/test_a8_modes.py}` (secreto montado con precedencia explícita y métricas de intentos/tokens); ambos README de ejecución y esta bitácora.
+
+**Pruebas en Dev Container:** 9 casos de frontend en JSDOM con transporte controlado (`node --test services/web/tests/assistant.test.cjs`), incluidos cambio de pestañas con petición en curso, reintento, texto no confiable, baja de sesión, consentimiento y recorrido original. 3 casos focalizados de backend (`tests/test_a8_modes.py`, una advertencia heredada): el buscador respondió sin invocar el adaptador en los tres escenarios; en chat se observaron 0 intentos con proveedor desactivado, 0 sin montaje disponible y 1 ante 429 de transporte simulado con secreto ficticio montado. No son medidas de producción. Ruff y formato conformes; sintaxis Bash y análisis estático de los tres YAML (red interna, red adicional y secreto exclusivos de Assistant), `git diff --check` y validación estricta OpenSpec conformes.
+
+**Verificado en el host Ubuntu (evidencia del usuario):** con `gemini-3.5-flash-lite`, la sonda habilitada midió buscador **1518 ms con cero llamadas LLM** y chat **2536 ms con una llamada**, adaptador **2315,57 ms**, **178/129/307 tokens** entrada/salida/total; recuperó **3 eventos**, verificó **3 citas** y no emitió advertencias. En modo deshabilitado: buscador **697 ms**, chat **200 ms**, cero llamadas, **3 eventos** y **3 citas**, con `LLM_UNAVAILABLE`. Las latencias son exploratorias y el historial de compras cambió entre ambas corridas; no son un benchmark. La validación manual comparó ambas pestañas con la misma consulta y obtuvo resultados idénticos.
+
+**Recorrido funcional validado:** reserva de dos entradas para «Rock bajo las estrellas», zona GA, mediante propuesta y confirmación humana; la reserva se recuperó tras volver a iniciar sesión. Una compra independiente pasó por propuesta, confirmación humana, quedó `CONFIRMED` y emitió dos entradas. La personalización mediante historial de compras quedó verificada. Límites observados: las operaciones transaccionales requieren comandos estructurados con UUID y código de zona; el historial conversacional no se conserva al cerrar sesión; hubo un cierre y nuevo inicio de sesión durante la prueba cuya causa no se confirmó; el reinicio completo de Ubuntu sigue pendiente. **OpenSpec 17/19:** A-06 completa; I-01 e I-03 siguen abiertas. Sin regresión general ni commits.
+
+## A8.1 — Recuperación tras reinicio y persistencia de configuración (13/12/2026)
+
+**Incidente.** Un reinicio de Ubuntu borró `/dev/shm/ticketera-etapa2-<uid>`, que contenía `run.env` y la marca `owned`. El proyecto Docker quedó detenido con contenedores, redes y volúmenes, pero `run.sh` ya no podía cargar credenciales ni el ID de corrida.
+
+**Hallazgo crítico.** En `compose.integration.yaml`, `PGDATA` y los volúmenes de Identity `admin`, `application`, `testing` y `keys` son `tmpfs`; RabbitMQ también. Los objetos de volumen sobrevivientes no conservan datos: PostgreSQL, claves de Identity, RabbitMQ y datos de demostración se perdieron con el apagado. La corrida existente **no es reanudable con datos intactos**, aunque los secretos de configuración sí se pueden reconstruir desde `Config.Env`. `check-recovery.sh` confirma el caso en modo solo lectura y termina con código 3 sin imprimir el entorno.
+
+**Archivos A8.1:** `integration/etapa-1/config-vault.py` (reescrito como herramienta estándar `backup|restore|recover|forget`, vault en `~/.ticketera-config/<stage>/<run>/`, directorios 0700 y archivos 0600, sin reemplazos ni salida de secretos); `integration/etapa-2/check-recovery.sh` (diagnóstico de montajes `tmpfs`); `integration/etapa-2/test_a8_recovery.py` (18 pruebas puras); `integration/etapa-2/a8.sh` (el guardia de puerto inspecciona `PortBindings` del contenedor web detenido en lugar de `compose port`); `integration/etapa-1/run.sh` (`backup` tras `prepare` y tras crear `owned`, `forget` en `down`, aviso de recuperación); ambos README y esta bitácora.
+
+**Pruebas en Dev Container:** 18 casos aprobados con `services/assistant-service/.venv/bin/python -m pytest -q integration/etapa-2/test_a8_recovery.py`. Cubren validación por etapa (claves, formato, ID, puerto, duplicados), permisos 0700/0600, rechazo de `run.env` público, backup idempotente sin sobrescritura, captura de `owned`, restore tras borrar `/dev/shm` y conflictos, `forget` idempotente, y recuperación desde `Config.Env`: coincidencia exacta, conflicto de valores, contenedor en ejecución o ajeno, falta de Assistant/web y round-trip recover→restore. `ruff check`/formato, `bash -n` de los tres scripts y `git diff --check` conformes; `openspec validate etapa-2-ia-cache --strict` válido. No se ejecutó Docker ni se tocó el despliegue.
+
+**Comandos exactos para el host (solo si los contenedores detenidos siguen existiendo):**
+
+```bash
+cd /home/pablo/ticketera
+bash integration/etapa-2/check-recovery.sh etapa2-db2f7151adeaf565f19e6ea46930b5ae
+python3 integration/etapa-1/config-vault.py recover etapa2 db2f7151adeaf565f19e6ea46930b5ae
+python3 integration/etapa-1/config-vault.py restore etapa2 db2f7151adeaf565f19e6ea46930b5ae
+bash integration/etapa-2/run.sh a8-build
+```
+
+`a8-build` no inicia bases ni jobs. La corrida persistente A8.2 ya validó `prepare`, `up`, `persist-check` y `persist-test` dentro del mismo arranque de Ubuntu, conservando PostgreSQL, Identity, RabbitMQ y embeddings. La recuperación de `run.env` desde el vault tras un reinicio completo sigue pendiente de verificación; por eso A8.1 no cierra una casilla adicional. **No ejecutar `down`** sobre la corrida persistente salvo descarte explícito. **OpenSpec 17/19:** A-06 completa; I-01 e I-03 siguen abiertas. Sin commits.
+
+## A8.2 — Persistencia real entre reinicios del host (13/12/2026)
+
+**Objetivo.** Evitar que un reinicio vuelva a perder PostgreSQL, RabbitMQ y el material de Identity en corridas nuevas, sin reconstruir la imagen grande de Identity ni cambiar lógica de negocio. La corrida efímera y la Etapa I conservan su comportamiento.
+
+**Diseño.** PostgreSQL y RabbitMQ pasan a volúmenes locales `pgdata` y `rabbitmq_data`; sus tmpfs se desplazan a rutas temporales dedicadas mediante `IDENTITY_B6_PGDATA_TMPFS`/`RABBITMQ_TMPFS`, con los valores originales como predeterminados. Identity sigue exigiendo tmpfs (B6), pero `prepare` los repuebla desde `identity_seed`, un volumen normal que guarda credenciales y claves RSA inmutables. La primera subida guarda el seed apenas `prepare` está sano y antes de inicializar la base. Redis no se persiste. La clave de Gemini sigue siendo efímera.
+
+**Archivos A8.2:** `compose.etapa2.persist.yaml` (overlay persistente y seed de Identity); `compose.integration.yaml` y `services/identity-service/integration/compose.yaml` (tmpfs parametrizados); `integration/etapa-2/{inspect_persist.py,persist.sh,persist_probe.py,restore_seed.py,test_a8_persist.py}` (inspector, acciones, sonda, restauración idempotente y pruebas); `integration/etapa-1/config-vault.py` (la marca `persist` se respalda/restaura/olvida junto con `run.env`/`owned`); `integration/etapa-1/run.sh` (detección persistente, acciones `persist-*`, orden de arranque, restauración del vault tras reinicio y bloqueo de `down`); ambos README y esta bitácora.
+
+**Reutilización de imágenes.** `persist-images` exige `ETAPA2_REUSE_RUN_ID` con los tags de la corrida anterior, reetiqueta `etapa1-{identity,event,sales}` y `etapa2-assistant`, construye solo la capa A8 sobre la base local y web, y descarga la infraestructura faltante. No reconstruye Identity. `up` usa `--no-build --pull never`.
+
+**Reanudación.** `persist-stop` refresca `identity_seed` y detiene sin borrar volúmenes. `persist-resume` restaura Identity desde el seed con `restore_seed.py`, arranca `prepare`, PostgreSQL, RabbitMQ esperando su health, Redis, Identity, APIs, Assistant y workers con `--no-deps`, y omite `setup`, migraciones, `grants` y `topology`. Tras un reinicio, si falta `/dev/shm`, `ETAPA2_RUN_ID=<id> ... persist-resume` restaura primero el vault; la persistencia se detecta por `pgdata` o por la marca del vault. Si Gemini estaba habilitado y se perdió `gemini.secret`, Assistant se recrea sin salida externa y se vuelve a habilitar con `a8-enable`; si la clave sigue en tmpfs, se conserva.
+
+**Pruebas en Dev Container:** **55 aprobadas** (`test_a8_persist.py` 35 + `test_a8_recovery.py` 20). Cubren volúmenes temporales frente a persistentes, PGDATA/RabbitMQ fuera de tmpfs, seed de Identity obligatorio, montajes de solo lectura, puertos internos, loopback de web, red interna, red opcional de salida de Assistant, modo creado/detenido, comparación de conteos/JWKS/colas de la sonda, restauración idempotente del seed, orden de reanudación con RabbitMQ antes de los consumidores y rechazo de montajes no autorizados del inspector. `ruff check`, `bash -n` de los scripts, análisis YAML de los cuatro archivos Compose, `git diff --check` y `openspec validate etapa-2-ia-cache --strict` conformes.
+
+**Verificado en el host Ubuntu (evidencia del usuario).** `persist-check` y `persist-test` terminaron PASS: los conteos de tablas, el hash de JWKS y los nombres de colas coincidieron antes y después de `persist-stop`/`persist-resume`; PostgreSQL, Identity, RabbitMQ y embeddings se conservaron. La secuencia ejecutada fue:
+
+```bash
+cd /home/pablo/ticketera
+export WEB_PORT=8082
+export ETAPA2_REUSE_RUN_ID=<id-anterior>
+bash integration/etapa-2/run.sh prepare
+bash integration/etapa-2/run.sh persist-images
+bash integration/etapa-2/run.sh up
+bash integration/etapa-2/run.sh persist-check
+bash integration/etapa-2/run.sh persist-test
+```
+
+**Incidencias corregidas durante la validación:** RabbitMQ faltaba en la reanudación y ahora arranca con espera de health antes de los consumidores; `prepare` fallaba al copiar sobre archivos de solo lectura y ahora usa `restore_seed.py` con `umask 077`, validación de propiedad/tipos/enlaces y verificación; el inspector rechazaba el montaje de solo lectura del script de restauración y ahora permite únicamente esa ruta exacta con origen `integration/etapa-2/restore_seed.py`. El reinicio completo de Ubuntu sigue pendiente: la persistencia se verificó dentro del mismo arranque.
+
+Para el reinicio: `ETAPA2_RUN_ID=<id> bash integration/etapa-2/run.sh persist-resume` con el mismo usuario. `persist-test` detiene y reanuda el entorno y deja el esquema `persist_probe`. **No** usar `down` salvo descarte explícito con `ETAPA2_PERSIST_DISCARD=1`. Límites: los volúmenes son locales, no hay respaldo externo; no borrar `identity_seed` mientras exista `pgdata`; Redis y la clave Gemini no se persisten; no se migra una corrida efímera anterior. **OpenSpec 17/19:** A-06 completa; I-01 e I-03 siguen abiertas. Sin commits, sin operaciones destructivas y sin tocar el despliegue detenido. Tiempo local aproximado: 28 minutos; excluye la ejecución del host.
+
+## Cierre documental A6–A8.2 (13/12/2026)
+
+A6, A7 y A8 quedan documentados con evidencia real del host Ubuntu: Gemini habilitado y deshabilitado, métricas exploratorias, citas verificadas, recorrido manual de ambas pestañas, reserva, compra y personalización. A8.2 validó la persistencia de PostgreSQL, Identity, RabbitMQ y embeddings con `persist-check`/`persist-test` PASS y 55 pruebas focalizadas. A8.1 mantiene pendiente la recuperación de configuración tras un reinicio completo de Ubuntu, igual que la persistencia tras ese reinicio. OpenSpec queda en **17/19**: A-06 completa; I-01 e I-03 siguen abiertas por sus verificaciones específicas. Límites: las operaciones transaccionales requieren comandos estructurados con UUID y código de zona; el historial conversacional no se conserva al cerrar sesión; hubo un cierre y nuevo inicio de sesión durante la prueba con causa no confirmada. Sin cambios funcionales, sin reconstrucción de imágenes, sin repetir pruebas, sin archivar el change y sin commits.

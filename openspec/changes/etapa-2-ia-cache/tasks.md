@@ -7,8 +7,8 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 - [x] 1.2 A-02 Empaquetar encoder multilingüe CPU con revisión fija; comprobar dimensión 384 sin descargar pesos en la demo.
 - [x] 1.3 A-03 Implementar carga inicial y barridos configurables; probar doble ejecución, actualización, baja, fallo a mitad, recuperación y cambio de modelo sin mezcla.
 - [x] 1.4 A-04 Implementar ranking de historial y preferencias con proveedores simulados de C; demostrar ambos controles independientes, top 3, vacío y fallo de historial.
-- [ ] 1.5 A-05 Exponer chat y recomendaciones según OpenAPI; probar JWT, RAG con citas verificadas, timeout LLM, plantilla sin proveedor y filtrado de datos privados.
-- [ ] 1.6 A-06 Documentar configuración y ejemplos de proveedor real y degradado; comprobar trazas sin secretos y llamadas al registro simulado conformes al esquema.
+- [x] 1.5 A-05 Exponer chat y recomendaciones según OpenAPI; probar JWT, RAG con citas verificadas, timeout LLM, plantilla sin proveedor y filtrado de datos privados.
+- [x] 1.6 A-06 Documentar configuración y ejemplos de proveedor real y degradado; comprobar trazas sin secretos y llamadas al registro simulado conformes al esquema.
 
 ## 2. B — Redis y experimento
 - [x] 2.1 B-01 Preparar dataset y carga repetible; entregar comando y medición base sin caché con contador de lecturas al origen.

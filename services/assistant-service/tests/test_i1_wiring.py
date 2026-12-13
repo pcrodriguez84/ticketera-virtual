@@ -60,4 +60,4 @@ def test_wired_service_without_upstreams(database, monkeypatch):
                 == response.headers["X-Correlation-ID"]
                 == "i1"
             )
-            assert client.post("/v1/assistant/chat", json={}).status_code == 404
+            assert client.post("/v1/assistant/chat", json={}).status_code == 422

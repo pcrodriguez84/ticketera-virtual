@@ -14,9 +14,11 @@ from app.actions.sales import SalesWriter
 from app.actions.store import ActionStore
 from app.adapters.embeddings import SentenceEncoder
 from app.adapters.event_catalog import HttpCatalog
+from app.adapters.gemini import Gemini
 from app.adapters.history import SalesHistory
 from app.adapters.jwt import JWTVerifier
 from app.adapters.vector_index import PgVectorIndex
+from app.api.chat import router as chat_router
 from app.api.health import router
 from app.api.recommendations import configure_http
 from app.application.catalog_sync import reconcile, run_worker
@@ -95,11 +97,13 @@ def create_app() -> FastAPI:
         title="Ticketera — Assistant Service", version="0.1.0", lifespan=lifespan
     )
     app.state.settings = settings
+    app.state.llm = Gemini(settings)
     app.state.verifier = JWTVerifier(settings)
     app.state.http_client = lambda base: httpx.Client(
         base_url=base, trust_env=False, timeout=settings.http_timeout_seconds
     )
     configure_http(app)
+    app.include_router(chat_router)
     if settings.database_url is not None:
         app.include_router(actions_router)
         app.state.encoder = SentenceEncoder(settings.model_cache_dir)

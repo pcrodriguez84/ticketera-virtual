@@ -3,9 +3,27 @@
 function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
   const notice = "Compra simulada · precio no informado";
   const base = "/v1/assistant";
-  const form = byId("chat-form"), log = byId("chat-log"), status = byId("chat-status");
+  const channels = Object.fromEntries([["recommendations", "search"], ["chat", "chat"]].map(([mode, id]) =>
+    [mode, { form: byId(`${id}-form`), log: byId(`${id}-log`), status: byId(`${id}-status`), busy: false }]));
   const actions = new Set();
-  let context = [], busy = false, generation = 0;
+  let generation = 0;
+  function select(id) {
+    for (const name of ["search", "chat"]) {
+      const active = id === name, tab = byId(`${name}-tab`);
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      byId(`${name}-panel`).hidden = !active;
+    }
+  }
+  for (const id of ["search", "chat"]) {
+    byId(`${id}-tab`).addEventListener("click", () => select(id));
+    byId(`${id}-tab`).addEventListener("keydown", e => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === "Home" ? "search" : e.key === "End" ? "chat" : id === "chat" ? "search" : "chat";
+      select(next); byId(`${next}-tab`).focus();
+    });
+  }
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -211,27 +229,29 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
     }
   }
 
-  function lock(value) {
-    busy = value;
-    for (const control of form.querySelectorAll("button, textarea, input")) control.disabled = value;
+  function lock(channel, value) {
+    channel.busy = value;
+    for (const control of channel.form.querySelectorAll("button, textarea, input")) control.disabled = value;
   }
   async function query(mode, message) {
-    if (busy || !user()?.roles.includes("CUSTOMER")) return;
+    const channel = channels[mode], { form, status, log } = channel;
+    if (channel.busy || !user()?.roles.includes("CUSTOMER")) return;
     const session = generation, direct = mode === "recommendations";
-    lock(true);
-    status.textContent = "Consultando al asistente…";
+    lock(channel, true);
+    status.textContent = direct ? "Consultando recomendaciones…" : "Consultando al asistente…";
     try {
       if (!message || message.length > (direct ? 500 : 2000)) throw new Error(`Ingresá una consulta de hasta ${direct ? 500 : 2000} caracteres.`);
-      const preferences = form.elements.preferences.value.split(",").map(s => s.trim()).filter(Boolean);
+      const preferences = direct ? form.elements.preferences.value.split(",").map(s => s.trim()).filter(Boolean) : [];
       if (direct && (preferences.length > 10 || preferences.some(s => s.length > 120))) throw new Error("Indicá hasta diez preferencias de hasta 120 caracteres.");
-      const result = await post(`/${mode}`, direct ? { query: message, preferences, limit: 3 } : { message, context });
+      const result = await post(`/${mode}`, direct ? { query: message, preferences, limit: 3 } : { message });
       if (session !== generation) return;
       const reply = document.createDocumentFragment();
-      reply.append(node("p", `Vos: ${message}`));
+      reply.append(node("p", direct ? `Consulta: ${message}` : `Vos: ${message}`, direct ? "" : "chat-user"));
       if (direct) reply.append(recommendations(result));
       else {
         check(text(result?.message) && Array.isArray(result.cards) && text(result.correlationId));
-        reply.append(node("p", `Asistente: ${result.message}`), warnings(result.warnings));
+        reply.append(node("p", `Asistente: ${result.message}`, "chat-answer"), warnings(result.warnings));
+        if (result.warnings.includes("LLM_UNAVAILABLE")) reply.append(node("p", "Modo degradado: generación no disponible para esta respuesta."));
         const added = [];
         try {
           for (const item of result.cards) {
@@ -245,28 +265,27 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
           added.forEach(id => actions.delete(id));
           throw error;
         }
-        // Cards, receipts and account history are never copied into chat context.
-        context = [...context, { role: "user", text: message }].slice(-8);
       }
-      log.append(reply);
+      if (direct) log.replaceChildren(reply); else log.append(reply);
       form.elements.message.value = "";
       status.textContent = "";
     } catch (error) {
-      if (generation === session) status.textContent = `Consulta no disponible: ${error.message}`;
-    } finally { if (generation === session) lock(false); }
+      if (generation === session) {
+        status.textContent = `Consulta no disponible: ${error.message} `;
+        status.append(button("Reintentar consulta", () => query(mode, message), true));
+      }
+    } finally { if (generation === session) lock(channel, false); }
   }
-  form.addEventListener("submit", e => {
-    e.preventDefault();
-    query(form.dataset.mode === "chat" ? "chat" : "recommendations", form.elements.message.value.trim());
+  for (const [mode, { form }] of Object.entries(channels)) form.addEventListener("submit", e => {
+    e.preventDefault(); query(mode, form.elements.message.value.trim());
   });
   return { history, purchase, reset() {
     generation++;
-    context = [];
     actions.clear();
-    lock(false);
-    form.reset();
-    log.replaceChildren();
-    status.textContent = "";
+    for (const ch of Object.values(channels)) {
+      lock(ch, false); ch.form.reset(); ch.log.replaceChildren(); ch.status.textContent = "";
+    }
+    select("search");
     byId("chatbot-etapa-2").hidden = !user()?.roles.includes("CUSTOMER");
   } };
 }

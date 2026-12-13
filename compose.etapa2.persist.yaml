@@ -1,0 +1,36 @@
+# Entorno persistente de Etapa II. Se suma solo cuando ETAPA2_PERSIST=1.
+#
+# PostgreSQL y RabbitMQ usan volúmenes locales persistentes y dejan su tmpfs
+# efímero en rutas dedicadas (el valor de IDENTITY_B6_PGDATA_TMPFS/RABBITMQ_TMPFS
+# lo aporta run.sh). Identity conserva sus volúmenes tmpfs por las garantías de
+# B6; su material inmutable (credenciales y claves RSA) se respalda en
+# identity_seed y se repuebla al reanudar con restore_seed.py, que valida
+# propietarios y permisos y no regenera claves. Redis no se toca: sigue siendo
+# caché descartable.
+services:
+  prepare:
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        if [ -f /seed/keys/.prepared ]; then
+          python -I /jobs/restore_seed.py
+          exec sleep infinity
+        fi
+        python -m integration.compose_runtime prepare
+        exec sleep infinity
+    volumes:
+      - identity_seed:/seed:ro
+      - ./integration/etapa-2/restore_seed.py:/jobs/restore_seed.py:ro
+  postgres-integration:
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  rabbitmq:
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+volumes:
+  pgdata:
+  rabbitmq_data:
+  identity_seed:

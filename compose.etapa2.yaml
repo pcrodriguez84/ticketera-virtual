@@ -33,7 +33,7 @@ services:
     extends: {file: ./services/event-service/compose.catalog-cache.yaml, service: event-service-api}
     networks: [isolated, catalog_cache]
   assistant-service:
-    image: etapa2-assistant:${IDENTITY_B6_RUN_ID:?}
+    image: ${ASSISTANT_IMAGE_REPO:-etapa2-assistant}:${IDENTITY_B6_RUN_ID:?}
     build: ./services/assistant-service
     networks: [isolated]
     depends_on:
@@ -48,6 +48,7 @@ services:
       ASSISTANT_JWT_JWKS_URL: http://identity:8001/.well-known/jwks.json
       ASSISTANT_SYNC_INTERVAL_SECONDS: ${ASSISTANT_SYNC_INTERVAL_SECONDS:-300}
       HF_HUB_OFFLINE: '1'
+      ASSISTANT_LLM_PROVIDER: disabled
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
   web:

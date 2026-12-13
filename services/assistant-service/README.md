@@ -1,4 +1,4 @@
-# Assistant Service · recomendador
+# Assistant Service · buscador semántico y chatbot RAG
 
 `POST /v1/assistant/recommendations` recibe una consulta, preferencias opcionales y un límite (por defecto 3, máximo 10). Requiere JWT de un `CUSTOMER`. Cada resultado incluye el UUID y título verificados en Event, y el motivo del orden. El recomendador no depende de un LLM.
 
@@ -58,4 +58,12 @@ La imagen precarga pesos durante el build y corre sin privilegios. El healthchec
 
 Con el entorno anterior, indicar en `ASSISTANT_TEST_PG_BIN` la carpeta `bin/` de PostgreSQL 17 con pgvector instalado. Las fixtures crean y eliminan clústeres privados; no reciben un DSN persistente. Ejecutar `HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 python -m pytest -q tests`. Sin binarios o pesos se pueden omitir pruebas: el resultado de referencia es **27 aprobadas, sin omisiones**. Tiempos y evidencia en la [bitácora](../../docs/bitacora-bloque-a.md).
 
-Pendiente: construir y ejecutar la imagen en el host Docker, acordar grants, red y proxy, y verificar con Identity, Event y el historial real de Sales (bloque C). Redis del bloque B no es requisito del recomendador. Para el futuro chatbot, partir del caso de uso en `app/application/recommendations/ranking.py` y los adaptadores existentes; agregar el puerto LLM y el contexto público con fuentes verificadas conforme al contrato de conversación. Mantener el endpoint de recomendaciones independiente.
+## Chat y proveedor
+
+`POST /v1/assistant/chat` acepta, por ejemplo, `{"message":"¿Qué concierto de piano me recomendás?"}`. Comparte catálogo, encoder, índice y recomendador con el buscador. Solo el chat usa el puerto generativo: Gemini recibe hasta tres IDs de eventos y sus títulos públicos acotados. El servidor valida cada cita y construye las tarjetas; historial, disponibilidad, borradores y confirmaciones se resuelven localmente o por los servicios autorizados. Una respuesta con `LLM_UNAVAILABLE` usa la plantilla determinista. Una consulta sin evidencia puede responder sin llamar al modelo. El contrato no anuncia la salud global del proveedor.
+
+`ASSISTANT_LLM_PROVIDER` vale `disabled` por defecto; `gemini` usa `ASSISTANT_LLM_MODEL` (`gemini-3.5-flash-lite`), `ASSISTANT_LLM_TIMEOUT_SECONDS` (8) y `ASSISTANT_LLM_MAX_OUTPUT_TOKENS` (256). En el host se monta un secreto de solo lectura en `ASSISTANT_GEMINI_KEY_FILE`; si se configura esa ruta no se usa ninguna clave alternativa. Sin archivo legible/clave utilizable, el buscador sigue operativo y el chat degrada. `GEMINI_API_KEY` de entorno se admite en desarrollo sin montaje. No poner la clave en `.env`, en argumentos de build ni en el navegador.
+
+**Resultados verificados en Docker (A8/A8.2).** Con `gemini-3.5-flash-lite`, el buscador midió **1518 ms y cero llamadas LLM**; el chat **2536 ms y una llamada**, adaptador **2315,57 ms** y **178/129/307 tokens** entrada/salida/total; recuperó **3 eventos**, verificó **3 citas** y no emitió advertencias. Sin proveedor: buscador **697 ms**, chat **200 ms**, cero llamadas, **3 eventos/3 citas** y `LLM_UNAVAILABLE`. Son mediciones exploratorias y el historial de compras varió entre corridas. Límites: el chat es de un turno y no conserva historial conversacional al cerrar sesión; las operaciones transaccionales requieren comandos estructurados con UUID y código de zona. La persistencia de PostgreSQL, Identity, RabbitMQ y embeddings se validó con `persist-check`/`persist-test` PASS dentro del mismo arranque; falta el reinicio completo de Ubuntu.
+
+Ver [actualización selectiva A8 y comparación real](../../integration/etapa-2/README.md#actualización-a8-sobre-el-despliegue-activo). Las métricas del adaptador registran por correlación resultado, latencia, número de intentos HTTP y tokens si el proveedor los informa. Un intento no acredita generación: la sonda exige `result=ok`, respuesta sin degradación y citas verificadas.
