@@ -65,7 +65,8 @@ def create_app() -> FastAPI:
             app.state.http_client(str(settings.sales_base_url)) as sales,
         ):
             catalog, history = CatalogReads(events, HttpCatalog), SalesReads(sales)
-            preparation = Preparation(ActionStore(connect), catalog, history)
+            app.state.action_store = ActionStore(connect)
+            preparation = Preparation(app.state.action_store, catalog, history)
             registry = Registry()
             register_tools(
                 registry,

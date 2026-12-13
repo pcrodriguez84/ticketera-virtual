@@ -7,7 +7,16 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.ports.llm import LEADS, Generated, Language, LanguageModel, PublicSource
+from app.application.resolution import Clarification, resolve
+from app.ports.intents import IntentInterpreter
+from app.ports.llm import (
+    LEADS,
+    Generated,
+    Language,
+    LanguageModel,
+    PublicSource,
+    Unavailable,
+)
 from app.tools.context import ToolContext, ToolError
 
 
@@ -40,7 +49,18 @@ def _presentation(result, sources, language):
 _ID = r"([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})"
 
 
-async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: LanguageModel):
+class ChatModel(LanguageModel, IntentInterpreter, Protocol): ...
+
+
+async def chat(
+    message: str,
+    ctx: ToolContext,
+    tools: ToolInvoker,
+    llm: ChatModel,
+    *,
+    focus=None,
+    store=None,
+):
     text = message.strip().rstrip(".?!").strip()
     lang: Language = (
         "en"
@@ -56,18 +76,19 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
     def say(es, en):
         return en if lang == "en" else es
 
-    def reply(message, cards=(), warnings=()):
+    def reply(message, cards=(), warnings=(), focus=None):
         return dict(
             message=message,
             cards=list(cards),
             warnings=list(dict.fromkeys(warnings)),
             correlationId=ctx.correlationId,
+            **({"focus": focus} if focus else {}),
         )
 
     async def invoke(name, args):
         return await asyncio.to_thread(tools.invoke, {"name": name, "args": args}, ctx)
 
-    async def card(name, args, kind, label):
+    async def card(name, args, kind, label, focus=None):
         try:
             result = await invoke(name, args)
         except ToolError as exc:
@@ -85,7 +106,12 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
             return reply(
                 say("El evento ya no es futuro.", "This event is no longer upcoming.")
             )
-        return reply(label, [{"type": kind, "data": result}])
+        if kind in ("event", "action"):
+            focus = {
+                "eventId": result.get("eventId") or result["id"],
+                "title": result["title"][:200],
+            }
+        return reply(label, [{"type": kind, "data": result}], focus=focus)
 
     if re.search(r"\b(confirm\w*|pag[aá]r?)\b", text, re.I):
         return reply(
@@ -96,7 +122,7 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
         )
     if re.fullmatch(
         r"(?:mostr[aá](?:me|r)? |ver |show )?"
-        r"(?:mi historial(?: de compras)?|mis compras|my history)",
+        r"(?:mi historial(?: de compras)?|mis compras|mis entradas|my history)",
         text,
         re.I,
     ):
@@ -141,17 +167,6 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
             "action",
             review,
         )
-    if re.search(r"\b(reserv\w*|comprar|comprame|compráme|book|buy)\b", text, re.I):
-        return reply(
-            say(
-                "Para una propuesta indicá: reservar <evento UUID> zona <zona> "
-                "cantidad <n> (o asientos A1,A2); para comprar: "
-                "comprar reserva <reserva UUID>.",
-                "To prepare a proposal use: reservar <event UUID> zona <zone> "
-                "cantidad <n>, or comprar reserva <reservation UUID>.",
-            )
-        )
-
     detail = re.fullmatch(
         r"(?:evento|event|detalle|disponibilidad|availability) " + _ID, text, re.I
     )
@@ -168,10 +183,50 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
                 args,
                 "availability",
                 say("Disponibilidad informativa:", "Current availability:"),
+                event["focus"],
             )
         return event
     if not text:
         return reply(say("¿Qué evento te interesa?", "What event interests you?"))
+    retrieved_after_interpretation = False
+    if re.search(
+        r"\b(reserv\w*|compr\w*|entradas?|disponib\w*|stock|asientos?|butacas?|historial|boletos?|tickets?|book|buy|availability)\b",
+        text,
+        re.I,
+    ):
+        intent = await llm.interpret(text, cid=ctx.correlationId)
+        if isinstance(intent, Unavailable):
+            return reply(
+                "Podés usar: disponibilidad <evento UUID>; reservar <evento UUID> "
+                "zona <zona> cantidad <n> (o asientos A1,A2); "
+                "comprar reserva <reserva UUID>; mis entradas.",
+                warnings=["LLM_UNAVAILABLE"],
+            )
+        if intent.intent == "history":
+            return await card("get_my_history", {}, "history", "Tus entradas:")
+        if intent.intent == "recommendations":
+            retrieved_after_interpretation = True
+        else:
+            try:
+                resolved = await asyncio.to_thread(
+                    resolve, intent, text, ctx, tools, store, focus=focus
+                )
+            except Clarification as exc:
+                return reply(
+                    f"{exc} Repetí el pedido con esa selección.", focus=exc.focus
+                )
+            name = resolved.call["name"]
+            if name == "get_availability":
+                return await card(
+                    name,
+                    resolved.call["args"],
+                    "availability",
+                    f"Disponibilidad de {resolved.focus['title']}:",
+                    resolved.focus,
+                )
+            if name in ("prepare_reservation", "prepare_purchase"):
+                return await card(name, resolved.call["args"], "action", review)
+            raise ValueError("Resolución no admitida")
     recs = await invoke(
         "get_recommendations", {"query": text[:500], "preferences": [], "limit": 3}
     )
@@ -234,8 +289,15 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
                 warnings=warnings,
             )
     context = tuple(PublicSource(s.event_id, s.title[:160]) for s in sources)
-    generated = await llm.generate(context, cid=ctx.correlationId, language=lang)
-    presentation = _presentation(generated, sources, lang)
+    if retrieved_after_interpretation:
+        presentation = (
+            say("Eventos verificados: ", "Verified events: ")
+            + "; ".join(f"{s.title} [{s.event_id}]" for s in sources)
+            + "."
+        )
+    else:
+        generated = await llm.generate(context, cid=ctx.correlationId, language=lang)
+        presentation = _presentation(generated, sources, lang)
     if presentation is None:
         warnings.append("LLM_UNAVAILABLE")
         presentation = (
@@ -258,4 +320,9 @@ async def chat(message: str, ctx: ToolContext, tools: ToolInvoker, llm: Language
         "These are suggestions by similarity; an exact date, location, price "
         "or availability match is not verified.",
     )
-    return reply(" ".join([presentation, *facts, note]), cards, warnings)
+    unique = (
+        {"eventId": str(sources[0].event_id), "title": sources[0].title[:200]}
+        if len(sources) == 1
+        else None
+    )
+    return reply(" ".join([presentation, *facts, note]), cards, warnings, unique)

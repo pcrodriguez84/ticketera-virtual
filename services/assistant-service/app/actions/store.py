@@ -6,6 +6,13 @@ from psycopg.types.json import Jsonb
 
 from app.tools.context import ToolError
 
+# Shared with held(): only terminal purchase outcomes consume a receipt.
+_SPENT = """EXISTS (SELECT 1 FROM assistant.actions p
+    WHERE p.subject=r.subject AND p.operation='purchase'
+    AND p.body->>'reservationId'=r.result->>'id'
+    AND (p.status=200 OR p.result->>'code' IN ('PAYMENT_DECLINED',
+         'RESERVATION_EXPIRED','RESERVATION_NOT_HELD')))"""
+
 
 class ActionStore:
     """connect() supplies a fresh runtime psycopg connection/context manager."""
@@ -36,11 +43,7 @@ class ActionStore:
     def held(self, reservation_id, ctx):
         with self.transaction() as cur:
             cur.execute(
-                """SELECT r.result, EXISTS (SELECT 1 FROM assistant.actions p
-                    WHERE p.subject = r.subject AND p.operation='purchase'
-                    AND p.body->>'reservationId' = r.result->>'id'
-                    AND (p.status=200 OR p.result->>'code' IN ('PAYMENT_DECLINED',
-                        'RESERVATION_EXPIRED','RESERVATION_NOT_HELD'))) AS spent
+                f"""SELECT r.result, {_SPENT} AS spent
                 FROM assistant.actions r WHERE r.subject=%s AND r.operation='reserve'
                     AND r.status=200 AND r.result->>'id'=%s""",
                 (ctx.subject, reservation_id),
@@ -53,6 +56,23 @@ class ActionStore:
             if row["spent"]:
                 raise ToolError(409, "RESERVATION_NOT_HELD", "Reserva no vigente", ctx)
             return row["result"]
+
+    def eligible(self, ctx, event_id=None):
+        """Two rows suffice to disprove uniqueness; no latest-first heuristic."""
+        with self.transaction() as cur:
+            cur.execute(
+                f"""SELECT r.result->>'id' AS id, r.draft->>'title' AS title
+                FROM assistant.actions r WHERE r.subject=%s AND r.operation='reserve'
+                AND r.status=200 AND r.result->>'status'='HELD'
+                AND (r.result->>'expiresAt')::timestamptz > clock_timestamp()
+                AND (%s::text IS NULL OR r.result->>'eventId'=%s)
+                AND NOT {_SPENT} AND NOT EXISTS (SELECT 1 FROM assistant.actions p
+                    WHERE p.subject=r.subject AND p.operation='purchase'
+                    AND p.body->>'reservationId'=r.result->>'id' AND p.phase='sending')
+                ORDER BY r.id LIMIT 2""",
+                (ctx.subject, event_id, event_id),
+            )
+            return cur.fetchall()
 
     def create(self, operation, body, conditions, display, ctx, *, until=None):
         with self.transaction() as cur:

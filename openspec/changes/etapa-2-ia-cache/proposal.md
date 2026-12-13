@@ -5,6 +5,7 @@ La web permite comprar, pero no descubrir eventos según los gustos y compras pr
 
 ## What Changes
 - A: Assistant conversacional en español con recomendaciones personalizadas, índice de eventos públicos y generación configurable.
+- A9: consultar stock y preparar propuestas por nombre, cantidad y referencia conversacional. Los comandos técnicos siguen disponibles; pedir una propuesta no implica consentirla.
 - B: caché opcional en Event y experimento reproducible de latencia.
 - C: historial propio paginado en Sales, herramientas tipadas, tarjetas y confirmaciones independientes en la web actual.
 
@@ -12,6 +13,7 @@ La web permite comprar, pero no descubrir eventos según los gustos y compras pr
 ### New Capabilities
 - `assistant-recommendations`: personalización y sincronización del índice.
 - `assistant-conversation`: conversación fundamentada, privacidad y degradación.
+- `assistant-natural-language-intents`: interpretar pedidos y aclarar selecciones con evidencia local antes de preparar una propuesta.
 - `public-catalog-cache`: caché, invalidación y fallback.
 - `catalog-performance`: protocolo de medición comparable.
 - `customer-purchase-history`: compras propias entre dispositivos.

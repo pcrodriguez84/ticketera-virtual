@@ -75,12 +75,19 @@ components:
   responses:
     Error: {description: Error correlacionado según estado HTTP, content: *errBody}
   schemas:
+    EventFocus:
+      description: Referencia pública opcional entre turnos (A9.3); el servidor revalida el evento, nunca acredita consentimiento ni titularidad.
+      type: object
+      additionalProperties: false
+      required: [eventId, title]
+      properties: {eventId: {type: string, format: uuid}, title: {type: string, minLength: 1, maxLength: 200}}
     ChatInput:
       type: object
       required: [message]
       additionalProperties: false
       properties:
         message: {type: string, minLength: 1, maxLength: 2000}
+        focus: {$ref: '#/components/schemas/EventFocus'}
         context:
           type: array
           maxItems: 8
@@ -151,6 +158,7 @@ components:
         warnings: *warnings
         correlationId: {type: string}
         cards: {type: array, items: {$ref: '#/components/schemas/Card'}}
+        focus: {$ref: '#/components/schemas/EventFocus'}
     Card:
       type: object
       additionalProperties: false

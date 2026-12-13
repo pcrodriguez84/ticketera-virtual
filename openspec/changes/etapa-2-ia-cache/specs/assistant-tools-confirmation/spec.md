@@ -10,6 +10,10 @@ Las herramientas MUST consultar Event y Sales por sus APIs y preparar borradores
 - **WHEN** un cliente solicita reservar y luego cambia sus asientos
 - **THEN** se genera otra propuesta sin retener stock; una primera confirmación vencida o ajena no llega a Sales.
 
+#### Scenario: Petición natural de compra
+- **WHEN** el cliente expresa que quiere comprar lo reservado
+- **THEN** el servidor puede preparar una propuesta validada mediante el registro cerrado; la frase no confirma la compra.
+
 ### Requirement: Confirmación recuperable
 Assistant MUST ligar sujeto, operación, cuerpo y clave idempotente en almacenamiento duradero antes del envío, y respetar la decisión de Sales.
 

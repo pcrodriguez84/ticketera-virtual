@@ -7,6 +7,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
     [mode, { form: byId(`${id}-form`), log: byId(`${id}-log`), status: byId(`${id}-status`), busy: false }]));
   const actions = new Set();
   let generation = 0;
+  let focus = null;
   function select(id) {
     for (const name of ["search", "chat"]) {
       const active = id === name, tab = byId(`${name}-tab`);
@@ -54,21 +55,21 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
     for (const value of values) list.append(node("li", value));
     return list;
   }
-  function purchase(p) {
+  function purchase(p, conversational = false) {
     check(p?.status === "CONFIRMED" && uuid(p.id) && uuid(p.customerId) && uuid(p.reservationId) && date(p.createdAt));
     check(Array.isArray(p.tickets) && p.tickets.length && p.tickets.every(t =>
       uuid(t.id) && uuid(t.eventId) && text(t.zoneCode) && (t.seatCode === undefined || text(t.seatCode))));
-    const article = card(`Compra ${p.id}`);
-    article.append(node("p", `${p.status} — ${formatDate(p.createdAt)}`), node("p", notice),
-      lines(p.tickets.map(t => `Entrada ${t.id} · evento ${t.eventId} · zona ${t.zoneCode}${t.seatCode ? ` · butaca ${t.seatCode}` : ""}`)));
+    const article = card(conversational ? "Compra confirmada" : `Compra ${p.id}`);
+    article.append(node("p", conversational ? formatDate(p.createdAt) : `${p.status} — ${formatDate(p.createdAt)}`), node("p", notice),
+      lines(p.tickets.map((t, i) => `${conversational ? `Entrada ${i + 1}` : `Entrada ${t.id} · evento ${t.eventId}`} · zona ${t.zoneCode}${t.seatCode ? ` · butaca ${t.seatCode}` : ""}`)));
     return article;
   }
-  function history(page) {
+  function history(page, conversational = false) {
     check(Array.isArray(page?.items) && (page.nextCursor === null || (text(page.nextCursor) && page.nextCursor.length > 0)));
     const fragment = document.createDocumentFragment();
     for (const p of page.items) {
       check(p.customerId === user()?.id);
-      fragment.append(purchase(p));
+      fragment.append(purchase(p, conversational));
     }
     if (!page.items.length) fragment.append(node("p", "No hay compras confirmadas.", "muted"));
     return fragment;
@@ -77,16 +78,16 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
     check(Array.isArray(values) && values.every(text));
     return node("p", values.length ? `Avisos: ${values.join(" · ")}` : "", "muted");
   }
-  function recommendations(data) {
+  function recommendations(data, conversational = false) {
     check(Array.isArray(data?.items) && Array.isArray(data.signals) && data.signals.every(text) && text(data.correlationId));
     const article = card("Recomendaciones");
     for (const r of data.items) {
       check(uuid(r.eventId) && text(r.title) && text(r.reason));
-      article.append(node("h4", r.title), node("p", `${r.reason} · Evento ${r.eventId}`));
+      article.append(node("h4", r.title), node("p", conversational ? r.reason : `${r.reason} · Evento ${r.eventId}`));
     }
     if (!data.items.length) article.append(node("p", "Sin recomendaciones para esta consulta."));
     if (data.signals.length) article.append(node("p", `Señales utilizadas: ${data.signals.join(", ")}`));
-    article.append(warnings(data.warnings));
+    if (!conversational) article.append(warnings(data.warnings));
     return article;
   }
   function selections(items) {
@@ -128,8 +129,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
     const op = buying ? "compra" : "reserva";
     const article = card(`Propuesta de ${op}`), message = node("p");
     message.setAttribute("role", "status");
-    article.append(node("p", `${d.title} · Evento ${d.eventId}`), lines(selection), node("p", `Vence: ${formatDate(d.expiresAt)}`));
-    if (buying) article.append(node("p", `Reserva ${d.reservationId}`));
+    article.append(node("p", d.title), lines(selection), node("p", `Vence: ${formatDate(d.expiresAt)}`));
     article.append(node("p", notice), message);
     if (actions.has(d.actionId)) {
       message.textContent = "Propuesta ya mostrada en la conversación.";
@@ -153,7 +153,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
         if (generation !== session) return;
         check(r?.customerId === user()?.id && uuid(r.id));
         if (buying) {
-          const receipt = purchase(r);
+          const receipt = purchase(r, true);
           check(r.reservationId === d.reservationId && r.tickets.every(t => t.eventId === d.eventId) &&
             new Set(r.tickets.map(t => t.id)).size === r.tickets.length && sameSelection(d.selections,
               r.tickets.map(t => t.seatCode === undefined ? { zoneCode: t.zoneCode, quantity: 1 } : { zoneCode: t.zoneCode, seatCodes: [t.seatCode] })));
@@ -164,7 +164,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
           check(r.status === "HELD" && r.eventId === d.eventId && date(r.expiresAt));
           const held = selections(r.selections);
           check(sameSelection(d.selections, r.selections));
-          article.append(node("p", `Reserva ${r.id} · vence ${formatDate(r.expiresAt)}`), lines(held));
+          article.append(node("p", `Reserva vigente hasta ${formatDate(r.expiresAt)}`), lines(held));
           message.textContent = "Reserva confirmada por Sales. La compra requiere otra propuesta.";
           if (Date.parse(r.expiresAt) > Date.now()) article.append(button("Solicitar propuesta de compra", () =>
             query("chat", `Prepará una propuesta de compra para la reserva ${r.id}.`), true));
@@ -202,26 +202,26 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
   function renderCard({ type, data }) {
     switch (type) {
       case "action": return proposal(data);
-      case "recommendations": return recommendations(data);
+      case "recommendations": return recommendations(data, true);
       case "history": {
         const article = card("Historial de compras");
-        article.append(history(data));
+        article.append(history(data, true));
         if (data.nextCursor) article.append(node("p", "Historial parcial. Consultá las demás páginas en Mis entradas."));
         return article;
       }
       case "event": {
         check(data?.status === "PUBLISHED" && uuid(data.id) && text(data.title) && text(data.venue?.name) && text(data.venue.city) && date(data.startsAt));
         const article = card(data.title);
-        article.append(node("p", `${data.venue.name}, ${data.venue.city} · ${formatDate(data.startsAt)}`), node("p", `Evento ${data.id}`));
+        article.append(node("p", `${data.venue.name}, ${data.venue.city} · ${formatDate(data.startsAt)}`));
         if (data.description) article.append(node("p", data.description));
         return article;
       }
       case "availability": {
         check(uuid(data?.eventId) && Array.isArray(data.zones));
         const article = card("Disponibilidad");
-        article.append(node("p", `Evento ${data.eventId}`), lines(data.zones.map(z => {
+        article.append(lines(data.zones.map(z => {
           check(text(z.code) && ["NUMBERED", "GENERAL"].includes(z.kind) && count(z.available) && count(z.capacity));
-          return `${z.code} (${z.kind}): ${z.available}/${z.capacity}${z.availableSeats?.length ? ` · asientos ${z.availableSeats.join(", ")}` : ""}`;
+          return `${z.code} (${z.kind === "NUMBERED" ? "numerada" : "general"}): ${z.available}/${z.capacity}${z.availableSeats?.length ? ` · asientos ${z.availableSeats.join(", ")}` : ""}`;
         })));
         return article;
       }
@@ -243,14 +243,18 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
       if (!message || message.length > (direct ? 500 : 2000)) throw new Error(`Ingresá una consulta de hasta ${direct ? 500 : 2000} caracteres.`);
       const preferences = direct ? form.elements.preferences.value.split(",").map(s => s.trim()).filter(Boolean) : [];
       if (direct && (preferences.length > 10 || preferences.some(s => s.length > 120))) throw new Error("Indicá hasta diez preferencias de hasta 120 caracteres.");
-      const result = await post(`/${mode}`, direct ? { query: message, preferences, limit: 3 } : { message });
+      const result = await post(`/${mode}`, direct ? { query: message, preferences, limit: 3 } : { message, ...(focus ? { focus } : {}) });
       if (session !== generation) return;
       const reply = document.createDocumentFragment();
-      reply.append(node("p", direct ? `Consulta: ${message}` : `Vos: ${message}`, direct ? "" : "chat-user"));
+      const visible = s => s.replace(/\s*\[[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\]/gi, "").replace(/\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/gi, "(selección)");
+      reply.append(node("p", direct ? `Consulta: ${message}` : `Vos: ${visible(message)}`, direct ? "" : "chat-user"));
       if (direct) reply.append(recommendations(result));
       else {
         check(text(result?.message) && Array.isArray(result.cards) && text(result.correlationId));
-        reply.append(node("p", `Asistente: ${result.message}`, "chat-answer"), warnings(result.warnings));
+        if (result.focus !== undefined) check(uuid(result.focus?.eventId) && text(result.focus.title) && result.focus.title.length > 0 && result.focus.title.length <= 200);
+        reply.append(node("p", `Asistente: ${visible(result.message)}`, "chat-answer"));
+        const notices = result.warnings.filter(w => w !== "LLM_UNAVAILABLE");
+        if (notices.length) reply.append(node("p", "Parte de la información no pudo verificarse.", "muted"));
         if (result.warnings.includes("LLM_UNAVAILABLE")) reply.append(node("p", "Modo degradado: generación no disponible para esta respuesta."));
         const added = [];
         try {
@@ -265,6 +269,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
           added.forEach(id => actions.delete(id));
           throw error;
         }
+        focus = result.focus ? { eventId: result.focus.eventId, title: result.focus.title } : null;
       }
       if (direct) log.replaceChildren(reply); else log.append(reply);
       form.elements.message.value = "";
@@ -281,6 +286,7 @@ function createAssistantUI({ api, byId, formatDate, user, refreshHistory }) {
   });
   return { history, purchase, reset() {
     generation++;
+    focus = null;
     actions.clear();
     for (const ch of Object.values(channels)) {
       lock(ch, false); ch.form.reset(); ch.log.replaceChildren(); ch.status.textContent = "";

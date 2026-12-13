@@ -66,7 +66,8 @@ test('tarjetas y avisos como texto, historial propio paginado y consulta por ID'
   p.send(markup);
   await tick();
   assert.equal(p.doc.querySelector('#injected'), null);
-  for (const value of [markup, 'A1', 'LLM_UNAVAILABLE', purchase.tickets[0].id, fixtures.get_recommendations.items[0].reason]) assert.ok(p.chatLog.textContent.includes(value));
+  for (const value of [markup, 'A1', 'Modo degradado', 'Entrada 1', fixtures.get_recommendations.items[0].reason]) assert.ok(p.chatLog.textContent.includes(value));
+  assert.ok(!p.chatLog.textContent.includes(purchase.tickets[0].id));
   p.by('more-tickets').click();
   await tick();
   assert.equal(p.by('tickets').querySelectorAll('article').length, 2);
@@ -158,7 +159,8 @@ test('dos consentimientos independientes; doble clic y recuperación del mismo a
   assert.match(p.chatLog.textContent, /Resultado desconocido/);
   assert.ok(!p.chatLog.textContent.includes(purchase.tickets[0].id));
   p.button('Recuperar la misma operación').click(); await tick();
-  assert.ok(p.chatLog.textContent.includes(purchase.tickets[0].id));
+  assert.match(p.chatLog.textContent, /Compra confirmada por Sales/);
+  assert.ok(!p.chatLog.textContent.includes(purchase.tickets[0].id));
   const writes = p.calls.filter(c => c.path.endsWith('/confirm'));
   assert.deepEqual(writes.map(c => c.path), [confirmPath(reserve), confirmPath(buy), confirmPath(buy)]);
   for (const c of writes) assert.deepEqual(c.body, { confirmed: true });
@@ -186,6 +188,20 @@ test('salir borra conversación y descarta respuestas tardías', async t => {
   assert.ok(p.by('chatbot-etapa-2').hidden);
   assert.equal(p.chatLog.textContent, '');
   assert.equal(p.by('tickets').textContent, '');
+});
+
+test('A9: foco público entre turnos y limpieza cuando el referente es ambiguo', async t => {
+  const focus = { eventId: fixtures.get_event.id, title: fixtures.get_event.title };
+  let n = 0;
+  const p = await page(t, c => c.path.endsWith('/chat') ? answer(++n === 1 ?
+    { ...chat(), message: `${focus.title} [${focus.eventId}]`, focus } : chat()) : undefined);
+  p.send('¿Hay entradas?'); await tick();
+  assert.ok(!p.chatLog.textContent.includes(focus.eventId));
+  p.send('Dos para ese evento'); await tick();
+  assert.deepEqual(p.calls.at(-1).body, { message: 'Dos para ese evento', focus });
+  p.send(); await tick();
+  assert.deepEqual(p.calls.at(-1).body, { message: 'Consulta' });
+  assert.equal(p.doc.defaultView.sessionStorage.length, 1); // solo la sesión preexistente
 });
 
 test('organizador conserva gestión y consulta por ID sin invocar historial CUSTOMER', async t => {

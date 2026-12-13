@@ -13,3 +13,7 @@ La web MUST presentar como texto seguro las recomendaciones, eventos, disponibil
 #### Scenario: Resultado incierto
 - **WHEN** se agota el tiempo tras confirmar
 - **THEN** la web informa resultado desconocido y ofrece recuperar la misma operación, sin generar una compra nueva ni mostrar un ticket inventado.
+
+#### Scenario: Foco de un evento
+- **WHEN** se selecciona inequívocamente un evento en la conversación
+- **THEN** la web lo identifica por título y conserva el foco solo durante esa sesión, sin exigir ni mostrar UUID innecesarios.

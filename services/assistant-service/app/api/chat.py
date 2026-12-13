@@ -19,9 +19,15 @@ class Turn(Closed):
     text: str = Field(max_length=2000)
 
 
+class EventFocus(Closed):
+    eventId: str = Field(pattern=r"^[\da-fA-F]{8}-(?:[\da-fA-F]{4}-){3}[\da-fA-F]{12}$")
+    title: str = Field(min_length=1, max_length=200)
+
+
 class ChatInput(Closed):
     message: str = Field(min_length=1, max_length=2000)
     context: list[Turn] = Field(default_factory=list, max_length=8)
+    focus: EventFocus = Field(default=None)
 
 
 @router.post("/v1/assistant/chat", operation_id="chat")
@@ -42,6 +48,13 @@ async def respond(
         raise ServiceError(503, "TOOL_UNAVAILABLE", "Herramientas no disponibles")
     ctx = ToolContext(subject, frozenset({"CUSTOMER"}), token, cid)
     try:
-        return await chat(body.message, ctx, state.registry, state.llm)
+        return await chat(
+            body.message,
+            ctx,
+            state.registry,
+            state.llm,
+            focus=body.focus.model_dump() if body.focus else None,
+            store=getattr(state, "action_store", None),
+        )
     except ToolError as exc:
         return JSONResponse(exc.body, status_code=exc.status)

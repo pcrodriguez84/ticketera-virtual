@@ -41,6 +41,7 @@ class Unavailable:
         "quota",
         "provider_error",
         "invalid_response",
+        "unsafe_input",
     ]
 
 

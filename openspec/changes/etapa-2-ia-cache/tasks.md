@@ -28,3 +28,9 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 - [ ] 4.1 I-01 Integrar proxy, variables, grants y Compose revisados por productores/consumidores; demostrar arranque y mismo contrato contra fixtures y servicios reales.
 - [x] 4.2 I-02 Ejecutar recorrido completo desde Nginx con cliente autenticado hasta ticket e historial en otro navegador; conservar evidencias sin JWT o datos privados.
 - [ ] 4.3 I-03 Registrar pruebas con fallos independientes de Redis, Sales y LLM y regresión de Etapa I; revisar PR de cada bloque hacia `test` y anexar resultados y limitaciones para la entrega.
+
+## 5. A9 — Interacción natural
+- [x] 5.1 A9.1 Interpretar el turno con Gemini mediante esquema cerrado; probar minimización del envío y logs, rechazo de salidas inválidas y degradación con transporte controlado.
+- [x] 5.2 A9.2 Resolver evento exacto o parcial único, cantidad, zona y reserva propia elegible; probar cero, una y varias opciones y asientos requeridos.
+- [x] 5.3 A9.3 Integrar registro, foco efímero y presentación sin UUID innecesarios; probar aclaración entre turnos, cambio de sesión, fallback y máximo de una llamada por turno.
+- [ ] 5.4 A9.4 Verificar contratos, documentar y demostrar el recorrido de reserva y compra con consentimientos independientes y regresión final.

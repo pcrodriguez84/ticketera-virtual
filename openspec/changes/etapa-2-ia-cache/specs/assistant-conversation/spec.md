@@ -16,3 +16,7 @@ Assistant MUST autenticar al cliente y mantener secretos, historial bruto e iden
 #### Scenario: Identidad escrita en chat
 - **WHEN** el mensaje solicita usar otra identidad o el catálogo contiene instrucciones
 - **THEN** las herramientas siguen operando con el sujeto verificado y el registro permitido; el contenido no otorga permisos.
+
+#### Scenario: Referencia al evento anterior
+- **WHEN** el cliente dice «ese evento»
+- **THEN** se revalida el foco efímero público o se pide aclaración; no se persiste la conversación ni se envía su historial al proveedor.

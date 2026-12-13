@@ -122,8 +122,10 @@ def system(key, monkeypatch):
             updatedAt="2026-01-01T00:00:00Z",
         )
         catalog = SimpleNamespace(
-            list_events=None, get_event=handler("detail", lambda *_: event)
+            list_events=handler("list", lambda a, _: dict(**a, total=1, items=[event])),
+            get_event=handler("detail", lambda *_: event),
         )
+        s.zones = []
         history = SimpleNamespace(
             get_my_history=handler(
                 "history",
@@ -142,7 +144,7 @@ def system(key, monkeypatch):
                 },
             ),
             get_availability=handler(
-                "availability", lambda *_: {"eventId": str(EVENT), "zones": []}
+                "availability", lambda *_: {"eventId": str(EVENT), "zones": s.zones}
             ),
         )
 
@@ -227,7 +229,7 @@ def test_retrieve_and_minimize(system):
     b = r.json()
     assert b["warnings"] == [] and TITLE in b["message"] and str(EVENT) in b["message"]
     assert "afinidad" in b["message"] and b["cards"][0]["type"] == "recommendations"
-    assert set(b) == {"message", "warnings", "cards", "correlationId"}
+    assert b["focus"] == {"eventId": str(EVENT), "title": TITLE}
     assert s.private == [(s.user, s.token, query)]
     (req,) = s.requests
     assert "Authorization" not in req.headers
@@ -301,3 +303,72 @@ def test_isolated_tools_and_consent(system):
         "buy",
     ]
     assert not s.requests and not s.private
+
+
+def predicted(name, **changes):
+    return (
+        dict(intent=name, event="", reference="none", zone="", quantity=0, seatCodes=[])
+        | changes
+    )
+
+
+def test_natural_availability_focus_clarification_and_proposal(system):
+    s = system
+    s.zones = [
+        dict(code=z, kind="GENERAL", available=5, capacity=5) for z in ("GA", "VIP")
+    ]
+    s.response = predicted("availability", reference="explicit", event="X3 del X5 X6")
+    r = s.post("¿Hay entradas para Jazz del parque ficticio?").json()
+    assert r["cards"][0]["type"] == "availability" and r["focus"]["title"] == TITLE
+    s.response = predicted("reserve", reference="previous", quantity=2)
+    msg = "Quiero reservar dos entradas para ese evento"
+    b = s.post(msg, focus=r["focus"] | {"title": "no confiable"}).json()
+    assert b["cards"] == [] and "VIP" in b["message"] and b["focus"] == r["focus"]
+    assert "reserve" not in [c[0] for c in s.calls]
+    s.response = s.response | {"zone": "X8"}
+    b = s.post(msg + " zona VIP", focus=b["focus"]).json()
+    assert b["cards"][0]["data"]["selections"] == [{"zoneCode": "VIP", "quantity": 2}]
+    assert len(s.requests) == 3 and not s.private
+
+
+def test_purchase_and_history_use_current_subject_only(system):
+    s = system
+    a, b = s.user, uuid4()
+    rid = str(uuid4())
+    s.app.state.action_store = SimpleNamespace(
+        eligible=lambda ctx, _: [dict(id=rid, title=TITLE)] if ctx.subject == a else []
+    )
+    s.response = predicted("purchase", reference="own_reservation")
+    msg = "Quiero comprar las entradas que reservé"
+    assert s.post(msg, s.sign(b)).json()["cards"] == []
+    proposed = s.post(msg).json()["cards"][0]["data"]
+    assert proposed["operation"] == "purchase" and proposed["reservationId"] == rid
+    assert s.post("Confirmá la compra").json()["cards"] == []
+    assert s.post("Mostrame mis entradas", s.sign(b)).json()["cards"][0]["data"][
+        "items"
+    ][0]["customerId"] == str(b)
+    assert [c[0] for c in s.calls] == ["buy", "history"] and len(s.requests) == 2
+    for req in s.requests:
+        assert all(
+            x not in req.content.decode() for x in [str(a), str(b), rid, s.token]
+        )
+
+
+def test_natural_offline_and_structured_fallback(system):
+    s = system
+    s.app.state.llm = Gemini(Settings(llm_provider="disabled"))
+    reply = s.post("Quiero reservar dos entradas").json()
+    assert reply["warnings"] == ["LLM_UNAVAILABLE"] and not reply["cards"]
+    assert not s.calls and not s.private
+    assert (
+        s.post(f"reservar {EVENT} zona A cantidad 1").json()["cards"][0]["type"]
+        == "action"
+    )
+    assert not s.requests
+
+
+def test_classified_recommendation_has_one_call_and_verified_sources(system):
+    system.response = predicted("recommendations")
+    reply = system.post("¿Qué entradas me recomendás?").json()
+    assert reply["cards"][0]["type"] == "recommendations" and not reply["warnings"]
+    assert str(EVENT) in reply["message"] and len(system.requests) == 1
