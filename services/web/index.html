@@ -148,7 +148,8 @@
 
     <section id="tickets-section" class="panel" aria-labelledby="tickets-title" hidden>
       <h2 id="tickets-title">Mis entradas</h2>
-      <p class="muted">Se consultan las compras guardadas en este navegador. También podés recuperar una compra propia por su ID.</p>
+      <p class="muted">Historial propio de Sales, disponible desde cualquier navegador. También podés consultar una compra por su ID.</p>
+      <button id="more-history" class="secondary" type="button" hidden>Más compras</button>
       <form id="purchase-lookup-form" class="actions">
         <label>ID de compra
           <input name="purchaseId" required />
@@ -202,7 +203,16 @@
     </section>
 
     <!-- Etapa II: incorporar aquí el chatbot, sin cambiar el proxy de los servicios existentes. -->
-    <section id="chatbot-etapa-2" class="panel" hidden></section>
+    <section id="chatbot-etapa-2" class="panel" hidden>
+      <h2>Asistente de compra</h2>
+      <p class="muted">Las propuestas no retienen entradas. Reservar y comprar requieren confirmaciones independientes.</p>
+      <div id="chat-messages" role="log" aria-live="polite"></div>
+      <div id="chat-cards"></div>
+      <form id="chat-form">
+        <label>Mensaje <textarea name="message" maxlength="2000" required rows="2"></textarea></label>
+        <button type="submit">Enviar</button>
+      </form>
+    </section>
   </main>
 
   <footer>Demostración académica — pagos simulados, sin transacciones reales.</footer>
@@ -237,26 +247,40 @@
 
     async function api(service, path, options = {}) {
       const { method = "GET", body, headers = {}, auth = true } = options;
+      const session = auth ? captureSession() : null;
       const requestHeaders = { Accept: "application/json", ...headers };
       if (body !== undefined) requestHeaders["Content-Type"] = "application/json";
       if (auth && state.token) requestHeaders.Authorization = `Bearer ${state.token}`;
 
-      let response;
+      let response, data;
+      const controller = service === "assistant" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
       try {
         response = await fetch(`/api/${service}${path}`, {
           method,
           headers: requestHeaders,
+          signal: controller?.signal,
           body: body === undefined ? undefined : JSON.stringify(body)
         });
-      } catch {
+        if (session) requireSession(session);
+        data = response.status === 204 ? null : await response.json().catch(() => null);
+        if (session) requireSession(session);
+      } catch (error) {
+        if (session) requireSession(session);
+        if (error instanceof SessionChanged) throw error;
         throw new Error("No se pudo conectar con el servicio.");
+      } finally {
+        if (timer) clearTimeout(timer);
       }
 
-      const data = response.status === 204 ? null : await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 401 && auth && state.token) clearSession();
+        if (response.status === 401 && session && session.token && sameSession(session)) clearSession();
         const detail = data?.message || data?.detail;
-        throw new Error(typeof detail === "string" ? detail : `La solicitud falló (HTTP ${response.status}).`);
+        const error = new Error(typeof detail === "string" ? detail : `La solicitud falló (HTTP ${response.status}).`);
+        error.status = response.status;
+        error.code = data?.code;
+        error.correlationId = data?.correlationId;
+        throw error;
       }
       return data;
     }
@@ -266,6 +290,7 @@
       byId("authenticated-session").hidden = !state.user;
       byId("organizer-section").hidden = !canOrganize();
       byId("tickets-section").hidden = !state.user;
+      byId("chatbot-etapa-2").hidden = !state.user?.roles.includes("CUSTOMER");
       if (state.user) {
         byId("session-user").textContent = `${state.user.displayName} — ${state.user.email} — roles: ${state.user.roles.join(", ")}`;
       } else {
@@ -277,6 +302,17 @@
     }
 
     function clearSession() {
+      sessionGeneration += 1;
+      historyGeneration += 1;
+      historyCursor = null;
+      byId("chat-messages").replaceChildren();
+      byId("chat-cards").replaceChildren();
+      byId("more-history").hidden = true;
+      for (const button of document.querySelectorAll("button")) {
+        if (button.closest("#login-form, #register-form")) continue;
+        controlRequests.delete(button);
+        button.disabled = false;
+      }
       sessionStorage.removeItem("ticketera.token");
       state.token = "";
       state.user = null;
@@ -354,11 +390,13 @@
     }
 
     async function reserve(eventId, card) {
+      const session = captureSession();
       if (!state.user) throw new Error("Iniciá sesión como cliente para reservar.");
       if (!canBuy()) throw new Error("El usuario actual no tiene rol CUSTOMER o ADMIN.");
       const quantity = Number(card.querySelector(".ticket-quantity").value);
       if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Ingresá una cantidad válida.");
       const availability = await api("sales", `/v1/events/${encodeURIComponent(eventId)}/availability`, { auth: false });
+      requireSession(session);
       const zone = availability.zones.find((item) => item.kind === "GENERAL");
       if (!zone) throw new Error("Este evento no ofrece inventario GENERAL en la demostración.");
       if (quantity > zone.available) throw new Error("La cantidad supera la disponibilidad informada.");
@@ -373,6 +411,7 @@
         headers: { "Idempotency-Key": attempt.key },
         body: { eventId, selections: [{ zoneCode: zone.code, quantity }] }
       });
+      requireSession(session);
       state.reservation = reservation;
       state.reservation.purchaseKey = crypto.randomUUID();
       state.reservationAttempt = null;
@@ -391,14 +430,25 @@
       }
     }
 
-    function savePurchaseId(id) {
-      const key = `ticketera.purchases.${state.user.id}`;
+    function savePurchaseId(id, session = captureSession()) {
+      requireSession(session);
+      const key = `ticketera.purchases.${session.userId}`;
       const ids = [id, ...savedPurchaseIds().filter((savedId) => savedId !== id)];
       localStorage.setItem(key, JSON.stringify(ids));
     }
 
     async function loadTickets() {
       if (!state.user) return;
+      const session = captureSession();
+      const generation = ++historyGeneration;
+      if (state.user.roles.includes("CUSTOMER")) {
+        historyCursor = null;
+        byId("tickets").replaceChildren();
+        byId("more-history").hidden = true;
+        await loadHistoryPage();
+        requireSession(session);
+        return;
+      }
       const ids = savedPurchaseIds();
       if (!ids.length) {
         byId("tickets").innerHTML = '<p class="muted">Todavía no hay compras registradas en este navegador.</p>';
@@ -408,6 +458,8 @@
       const purchases = await Promise.allSettled(ids.map((id) =>
         api("sales", `/v1/purchases/${encodeURIComponent(id)}`)
       ));
+      requireSession(session);
+      if (generation !== historyGeneration) return;
       byId("tickets").innerHTML = purchases.map((result, index) => {
         if (result.status === "rejected") {
           return `<p class="notice error">No se pudo consultar la compra ${escapeHtml(ids[index])}: ${escapeHtml(result.reason.message)}</p>`;
@@ -426,27 +478,36 @@
       byId(id).addEventListener("submit", async (event) => {
         event.preventDefault();
         const button = event.currentTarget.querySelector('button[type="submit"]');
+        const session = captureSession();
+        const request = {};
+        controlRequests.set(button, request);
         button.disabled = true;
         byId("message").hidden = true;
         try {
           await handler(new FormData(event.currentTarget), event.currentTarget);
         } catch (error) {
-          notify(error.message, true);
+          if (controlRequests.get(button) === request && !(error instanceof SessionChanged)) notify(error.message, true);
         } finally {
-          button.disabled = false;
+          if (controlRequests.get(button) === request &&
+              (["login-form", "register-form"].includes(id) || sameSession(session))) button.disabled = false;
         }
       });
     }
 
     async function onButton(button, handler) {
+      const session = captureSession();
+      const request = {};
+      controlRequests.set(button, request);
       button.disabled = true;
       byId("message").hidden = true;
       try {
         await handler();
       } catch (error) {
-        notify(error.message, true);
+        if (controlRequests.get(button) === request && !(error instanceof SessionChanged)) notify(error.message, true);
       } finally {
-        button.disabled = button.id === "publish-button" ? !state.inventoryReady : false;
+        if (controlRequests.get(button) === request && sameSession(session)) {
+          button.disabled = button.id === "publish-button" ? !state.inventoryReady : false;
+        }
       }
     }
 
@@ -459,18 +520,27 @@
     });
 
     onSubmit("login-form", async (values, form) => {
+      clearSession();
+      const generation = sessionGeneration;
       const login = await api("identity", "/v1/auth/login", {
         method: "POST",
         body: Object.fromEntries(values.entries()),
         auth: false
       });
+      if (generation !== sessionGeneration) throw new SessionChanged();
       state.token = login.accessToken;
       sessionStorage.setItem("ticketera.token", state.token);
-      state.user = await api("identity", "/v1/users/me");
+      const session = captureSession();
+      const user = await api("identity", "/v1/users/me");
+      requireSession(session);
+      state.user = user;
+      byId("chat-messages").replaceChildren();
+      byId("chat-cards").replaceChildren();
       state.reservation = null;
       state.reservationAttempt = null;
       renderSession();
       form.reset();
+      restoreActions();
       notify(`Sesión iniciada como ${state.user.displayName}.`);
       await loadTickets();
     });
@@ -503,6 +573,7 @@
 
     byId("purchase-button").addEventListener("click", (event) =>
       onButton(event.currentTarget, async () => {
+        const session = captureSession();
         if (!state.reservation) throw new Error("No hay una reserva activa en esta página.");
         const reservation = state.reservation;
         const purchase = await api("sales", "/v1/purchases", {
@@ -510,29 +581,36 @@
           headers: { "Idempotency-Key": reservation.purchaseKey },
           body: { reservationId: reservation.id }
         });
-        savePurchaseId(purchase.id);
+        requireSession(session);
+        savePurchaseId(purchase.id, session);
         state.reservation = null;
         renderCheckout();
         notify(`Compra confirmada: ${purchase.id}. Se emitieron ${purchase.tickets.length} entradas.`);
         await loadTickets();
+        requireSession(session);
         byId("tickets-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
       })
     );
 
     onSubmit("purchase-lookup-form", async (values, form) => {
+      const session = captureSession();
       const id = values.get("purchaseId").trim();
-      await api("sales", `/v1/purchases/${encodeURIComponent(id)}`);
-      savePurchaseId(id);
+      const purchase = await api("sales", `/v1/purchases/${encodeURIComponent(id)}`);
+      requireSession(session);
+      savePurchaseId(id, session);
       form.reset();
       await loadTickets();
-      notify("Compra consultada y agregada al listado de este navegador.");
+      requireSession(session);
+      renderPurchase(purchase, byId("tickets"));
+      notify("Compra consultada.");
     });
 
     onSubmit("event-form", async (values) => {
+      const session = captureSession();
       const address = values.get("address").trim();
       const venue = { name: values.get("venueName"), city: values.get("city") };
       if (address) venue.address = address;
-      state.draft = await api("event", "/v1/events", {
+      const draft = await api("event", "/v1/events", {
         method: "POST",
         body: {
           title: values.get("title"),
@@ -542,17 +620,21 @@
           venue
         }
       });
+      requireSession(session);
+      state.draft = draft;
       state.inventoryReady = false;
       renderDraft();
       notify(`Borrador creado: ${state.draft.id}. Configurá su inventario GENERAL.`);
     });
 
     onSubmit("inventory-form", async (values) => {
+      const session = captureSession();
       if (!state.draft) throw new Error("Primero creá un borrador.");
       const inventory = await api("sales", `/v1/events/${encodeURIComponent(state.draft.id)}/inventory`, {
         method: "PUT",
         body: { zones: [{ code: "GA", name: "General", kind: "GENERAL", capacity: Number(values.get("capacity")) }] }
       });
+      requireSession(session);
       state.inventoryReady = inventory.ready === true;
       renderDraft();
       notify(state.inventoryReady ? "Inventario GENERAL configurado. El evento ya puede publicarse." : "Inventario guardado, pero todavía no está listo para publicar.");
@@ -560,27 +642,204 @@
 
     byId("publish-button").addEventListener("click", (event) =>
       onButton(event.currentTarget, async () => {
+        const session = captureSession();
         if (!state.draft || !state.inventoryReady) throw new Error("Configurá el inventario antes de publicar.");
         const eventId = state.draft.id;
         const published = await api("event", `/v1/events/${encodeURIComponent(eventId)}/publish`, { method: "POST" });
+        requireSession(session);
         state.draft = null;
         state.inventoryReady = false;
         byId("event-form").reset();
         byId("inventory-form").reset();
         renderDraft();
         await loadEvents();
+        requireSession(session);
         notify(`Evento publicado: ${published.title}. Ya figura en el catálogo.`);
       })
     );
 
+    let sessionGeneration = 0;
+    let historyGeneration = 0;
+    let historyCursor = null;
+    let historyRequest = null;
+    const controlRequests = new WeakMap();
+    class SessionChanged extends Error {}
+    function captureSession() {
+      return { generation: sessionGeneration, token: state.token, userId: state.user?.id ?? null };
+    }
+    function sameSession(session) {
+      return session.generation === sessionGeneration && session.token === state.token &&
+        session.userId === (state.user?.id ?? null);
+    }
+    function requireSession(session) {
+      if (!sameSession(session)) throw new SessionChanged();
+    }
+    const textNode = (tag, text, parent) => {
+      const node = document.createElement(tag);
+      node.textContent = String(text ?? "");
+      parent.append(node);
+      return node;
+    };
+    function renderPurchase(purchase, parent) {
+      const existing = [...parent.querySelectorAll(".purchase-card")].find(card => card.dataset.purchaseId === purchase.id);
+      if (existing) return existing;
+      const article = textNode("article", "", parent);
+      article.className = "purchase-card";
+      article.dataset.purchaseId = purchase.id;
+      textNode("h3", `Compra ${purchase.id} · ${purchase.status}`, article);
+      textNode("p", formatDate(purchase.createdAt), article);
+      for (const ticket of purchase.tickets) {
+        textNode("p", `Entrada ${ticket.id} · evento ${ticket.eventId} · zona ${ticket.zoneCode}${ticket.seatCode ? ` · asiento ${ticket.seatCode}` : ""}`, article);
+      }
+    }
+    async function loadHistoryPage() {
+      const session = captureSession();
+      const generation = historyGeneration;
+      if (historyRequest?.generation === generation) return historyRequest.promise;
+      const cursor = historyCursor;
+      const request = { generation };
+      request.promise = (async () => {
+        byId("more-history").disabled = true;
+        try {
+          const page = await api("sales", `/v1/purchases?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+          requireSession(session);
+          if (generation !== historyGeneration) return;
+          for (const purchase of page.items) renderPurchase(purchase, byId("tickets"));
+          if (!cursor && !page.items.length) textNode("p", "Todavía no tenés compras confirmadas.", byId("tickets"));
+          historyCursor = page.nextCursor;
+          byId("more-history").hidden = !historyCursor;
+        } finally {
+          if (sameSession(session) && generation === historyGeneration) byId("more-history").disabled = false;
+          if (historyRequest === request) historyRequest = null;
+        }
+      })();
+      historyRequest = request;
+      return request.promise;
+    }
+    byId("more-history").addEventListener("click", (event) => onButton(event.currentTarget, loadHistoryPage));
+    function pendingKey(session = captureSession()) { return `ticketera.assistant.pending.${session.userId}`; }
+    function rememberAction(actionId, operation, remove = false, session = captureSession()) {
+      requireSession(session);
+      let pending;
+      try { pending = JSON.parse(sessionStorage.getItem(pendingKey(session)) || "{}"); } catch { pending = {}; }
+      if (remove) delete pending[actionId]; else pending[actionId] = operation;
+      sessionStorage.setItem(pendingKey(session), JSON.stringify(pending));
+    }
+    function restoreActions() {
+      if (!state.user?.roles.includes("CUSTOMER")) return;
+      let pending;
+      try { pending = JSON.parse(sessionStorage.getItem(pendingKey()) || "{}"); } catch { return; }
+      for (const [actionId, operation] of Object.entries(pending)) actionCard({ actionId, operation }, true);
+    }
+    function actionCard(draft, recovering = false) {
+      const article = textNode("article", "", byId("chat-cards"));
+      article.className = "event-card";
+      const operation = draft.operation === "reserve" ? "reserva" : "compra";
+      textNode("h3", `${recovering ? "Recuperar" : "Propuesta de"} ${operation}`, article);
+      textNode("p", "Compra simulada · precio no informado", article);
+      if (!recovering) {
+        textNode("p", `${draft.title} · evento ${draft.eventId}`, article);
+        for (const selection of draft.selections) textNode("p", `${selection.zoneCode}: ${selection.quantity ?? selection.seatCodes.join(", ")}`, article);
+        textNode("p", `Vence ${formatDate(draft.expiresAt)}`, article);
+      }
+      const status = textNode("p", recovering ? "Resultado desconocido. Recuperá la misma operación." : "Sin enviar a Sales.", article);
+      const confirm = textNode("button", recovering ? "Recuperar resultado" : `Confirmar ${operation}`, article);
+      confirm.type = "button";
+      const discard = textNode("button", "Descartar propuesta", article);
+      discard.type = "button";
+      discard.hidden = recovering;
+      discard.addEventListener("click", () => article.remove());
+      let busy = false;
+      confirm.addEventListener("click", async () => {
+        if (busy) return;
+        if (!recovering && Date.parse(draft.expiresAt) <= Date.now()) {
+          status.textContent = "Propuesta vencida. Pedí una nueva.";
+          confirm.disabled = true;
+          return;
+        }
+        const session = captureSession();
+        busy = true;
+        confirm.disabled = true;
+        discard.hidden = true;
+        status.textContent = "Consultando a Sales...";
+        try {
+          rememberAction(draft.actionId, draft.operation, false, session);
+          const receipt = await api("assistant", `/v1/assistant/actions/${encodeURIComponent(draft.actionId)}/confirm`, { method: "POST", body: { confirmed: true } });
+          requireSession(session);
+          if (draft.operation === "purchase" && receipt.status === "CONFIRMED" && Array.isArray(receipt.tickets)) {
+            renderPurchase(receipt, article);
+            try { await loadTickets(); } catch (error) {
+              requireSession(session);
+              notify(`Compra confirmada; historial no disponible: ${error.message}`, true);
+            }
+            requireSession(session);
+          } else if (draft.operation === "reserve" && receipt.status === "HELD") {
+            textNode("p", `Reserva ${receipt.id} · vence ${formatDate(receipt.expiresAt)}`, article);
+            const prepare = textNode("button", "Preparar compra (sin confirmar)", article);
+            prepare.type = "button";
+            prepare.addEventListener("click", () => onButton(prepare, () => sendChat(`Preparar compra de mi reserva ${receipt.id}`)));
+          } else throw new Error("Respuesta no verificable. Recuperá la misma operación.");
+          status.textContent = "Operación confirmada por Sales.";
+          rememberAction(draft.actionId, draft.operation, true, session);
+          confirm.remove();
+        } catch (error) {
+          if (!sameSession(session)) return;
+          if ([404, 409, 410, 422].includes(error.status)) {
+            status.textContent = `${error.message} ${error.correlationId || ""}`;
+            rememberAction(draft.actionId, draft.operation, true, session);
+            confirm.remove();
+          } else {
+            recovering = true;
+            status.textContent = `Resultado desconocido. Recuperá esta misma operación. ${error.correlationId || ""}`;
+            confirm.textContent = "Recuperar resultado";
+          }
+        } finally {
+          busy = false;
+          if (sameSession(session)) confirm.disabled = false;
+        }
+      });
+    }
+    function renderCard(card) {
+      if (card.type === "action") { actionCard(card.data); return; }
+      const article = textNode("article", "", byId("chat-cards"));
+      article.className = "event-card";
+      const data = card.data;
+      if (card.type === "event") {
+        textNode("h3", data.title, article);
+        textNode("p", `${data.venue.name}, ${data.venue.city} · ${formatDate(data.startsAt)}`, article);
+        textNode("p", data.description || "", article);
+      } else if (card.type === "recommendations") {
+        for (const item of data.items) { textNode("h3", item.title, article); textNode("p", `${item.reason} · ${item.eventId}`, article); }
+      } else if (card.type === "availability") {
+        for (const zone of data.zones) textNode("p", `${zone.code} · ${zone.kind} · ${zone.available}/${zone.capacity}${zone.availableSeats ? ` · ${zone.availableSeats.join(", ")}` : ""}`, article);
+      } else if (card.type === "history") {
+        for (const purchase of data.items) renderPurchase(purchase, article);
+        if (!data.items.length) textNode("p", "Sin compras confirmadas.", article);
+      } else article.remove();
+    }
+    async function sendChat(message) {
+      const session = captureSession();
+      textNode("p", `Vos: ${message}`, byId("chat-messages"));
+      const result = await api("assistant", "/v1/assistant/chat", { method: "POST", body: { message, context: [] } });
+      requireSession(session);
+      textNode("p", result.message, byId("chat-messages"));
+      for (const warning of result.warnings) textNode("p", `Aviso: ${warning}`, byId("chat-messages"));
+      for (const card of result.cards) renderCard(card);
+    }
+    onSubmit("chat-form", async (values, form) => { await sendChat(values.get("message")); form.reset(); });
+
     (async function init() {
       renderSession();
       if (state.token) {
+        const session = captureSession();
         try {
-          state.user = await api("identity", "/v1/users/me");
+          const user = await api("identity", "/v1/users/me");
+          requireSession(session);
+          state.user = user;
           renderSession();
+          restoreActions();
         } catch {
-          clearSession();
+          if (sameSession(session)) clearSession();
         }
       }
       try {
@@ -592,7 +851,7 @@
         try {
           await loadTickets();
         } catch (error) {
-          notify(error.message, true);
+          if (!(error instanceof SessionChanged)) notify(error.message, true);
         }
       }
     })();

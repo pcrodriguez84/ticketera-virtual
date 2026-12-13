@@ -178,6 +178,66 @@ def headers(key: str = "purchase-key-0001", correlation: str = "corr") -> dict:
     }
 
 
+def test_history_keyset_ties_ownership_and_new_browser(client, migrated_database):
+    event_id, owner, other = uuid4(), uuid4(), uuid4()
+    write_inventory(migrated_database, event_id, [general_zone(20)])
+    expected = []
+    for customer in (owner, other, owner, other, owner):
+        held = reserve(
+            migrated_database,
+            event_id=event_id,
+            customer_id=customer,
+            selection={"zoneCode": "G", "quantity": 1},
+        )
+        auth(customer)
+        result = client.post(
+            "/v1/purchases",
+            json={"reservationId": str(held.id)},
+            headers=headers(str(uuid4())),
+        )
+        assert result.status_code == 201
+        if customer == owner:
+            expected.append(result.json()["id"])
+    with migrated_database["engine"].begin() as conn:
+        conn.execute(
+            text("UPDATE sales.purchases SET created_at='2026-12-14T12:00:00Z'")
+        )
+    auth(owner)
+    cursor, found = None, []
+    first_cursor = None
+    while True:
+        response = client.get(
+            "/v1/purchases",
+            params={"limit": 1, **({"cursor": cursor} if cursor else {})},
+        )
+        assert response.status_code == 200
+        page = response.json()
+        for item in page["items"]:
+            assert item["customerId"] == str(owner) and len(item["tickets"]) == 1
+            found.append(item["id"])
+        cursor = page["nextCursor"]
+        first_cursor = first_cursor or cursor
+        if cursor is None:
+            break
+    assert found == sorted(expected, reverse=True)
+    assert len(found) == len(set(found))
+    auth(other)
+    assert (
+        client.get("/v1/purchases", params={"cursor": first_cursor}).status_code == 422
+    )
+    assert client.get("/v1/purchases", params={"cursor": "invalid"}).status_code == 422
+    assert (
+        client.get("/v1/purchases", params={"customerId": str(owner)}).status_code
+        == 422
+    )
+    auth(uuid4())
+    assert client.get("/v1/purchases").json() == {"items": [], "nextCursor": None}
+    auth(roles={"ADMIN"})
+    assert client.get("/v1/purchases").status_code == 403
+    app.dependency_overrides.pop(get_current_user, None)
+    assert client.get("/v1/purchases").status_code == 401
+
+
 def purchase_payload(reservation_id: UUID) -> dict:
     return {"reservationId": str(reservation_id)}
 

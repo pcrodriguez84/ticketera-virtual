@@ -12,6 +12,7 @@ from app.core.idempotency import (
     rehydrate_idempotent_response,
     terminal_error_body,
 )
+from app.core.purchase_cursor import decode_cursor, encode_cursor
 from app.domain.idempotency import (
     IdempotencyOperation,
     IdempotencyRecord,
@@ -26,9 +27,60 @@ from app.infrastructure.db.repositories.purchase_repository import (
     ReservationItemDetail,
     SqlAlchemyPurchaseRepository,
 )
-from app.schemas.purchase import Purchase, PurchaseCreate, Ticket
+from app.schemas.purchase import Purchase, PurchaseCreate, PurchasePage, Ticket
 
 PURCHASE_OPERATION = IdempotencyOperation.PURCHASE_CREATE
+
+
+def list_my_purchases(
+    actor: AuthenticatedUser,
+    *,
+    repo: SqlAlchemyPurchaseRepository,
+    cursor: str | None = None,
+    limit: int = 20,
+) -> PurchasePage:
+    if "CUSTOMER" not in actor.roles:
+        raise AppError(status_code=403, code="FORBIDDEN", message="CUSTOMER required")
+    after = decode_cursor(cursor, actor.user_id) if cursor else None
+    if after:
+        anchor = repo.get_purchase(after[1])
+        if (
+            anchor is None
+            or anchor.customer_id != actor.user_id
+            or anchor.created_at != after[0]
+        ):
+            raise AppError(
+                status_code=422, code="INVALID_CURSOR", message="Invalid cursor"
+            )
+    rows = repo.list_owned(actor.user_id, limit + 1, after)
+    selected = rows[:limit]
+    tickets = repo.page_tickets([row.id for row in selected])
+    return PurchasePage(
+        items=[
+            Purchase(
+                id=row.id,
+                reservation_id=row.reservation_id,
+                customer_id=row.customer_id,
+                status=PurchaseStatus(row.status),
+                created_at=row.created_at,
+                tickets=[
+                    Ticket(
+                        id=t.id,
+                        event_id=t.event_id,
+                        zone_code=code,
+                        seat_code=t.seat_code,
+                    )
+                    for t, code in tickets[row.id]
+                ],
+            )
+            for row in selected
+        ],
+        next_cursor=(
+            encode_cursor(actor.user_id, selected[-1].created_at, selected[-1].id)
+            if len(rows) > limit
+            else None
+        ),
+    )
 
 
 def _can_purchase(actor: AuthenticatedUser) -> bool:

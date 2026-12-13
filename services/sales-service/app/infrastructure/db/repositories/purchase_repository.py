@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.domain.idempotency import (
@@ -245,6 +245,48 @@ class SqlAlchemyPurchaseRepository:
 
     def get_purchase(self, purchase_id: UUID) -> PurchaseModel | None:
         return self.session.get(PurchaseModel, purchase_id)
+
+    def list_owned(
+        self,
+        subject: UUID,
+        limit: int,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> list[PurchaseModel]:
+        query = select(PurchaseModel).where(PurchaseModel.customer_id == subject)
+        if after is not None:
+            query = query.where(
+                tuple_(PurchaseModel.created_at, PurchaseModel.id) < tuple_(*after)
+            )
+        return list(
+            self.session.scalars(
+                query.order_by(
+                    PurchaseModel.created_at.desc(), PurchaseModel.id.desc()
+                ).limit(limit)
+            ).all()
+        )
+
+    def page_tickets(
+        self,
+        purchase_ids: Sequence[UUID],
+    ) -> dict[UUID, list[tuple[TicketModel, str]]]:
+        if not purchase_ids:
+            return {}
+        rows = self.session.execute(
+            select(TicketModel, ZoneModel.code)
+            .join(
+                ZoneModel,
+                and_(
+                    ZoneModel.id == TicketModel.zone_id,
+                    ZoneModel.event_id == TicketModel.event_id,
+                ),
+            )
+            .where(TicketModel.purchase_id.in_(purchase_ids))
+            .order_by(TicketModel.created_at, TicketModel.id)
+        ).all()
+        grouped = {identifier: [] for identifier in purchase_ids}
+        for ticket, code in rows:
+            grouped[ticket.purchase_id].append((ticket, code))
+        return grouped
 
     def get_tickets_with_zone_codes(
         self,

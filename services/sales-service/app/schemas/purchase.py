@@ -30,3 +30,9 @@ class Purchase(BaseModel):
     status: PurchaseStatus
     created_at: datetime = Field(alias="createdAt")
     tickets: list[Ticket]
+
+
+class PurchasePage(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    items: list[Purchase]
+    next_cursor: str | None = Field(alias="nextCursor")

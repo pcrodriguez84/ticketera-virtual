@@ -34,6 +34,7 @@ class PurchaseModel(Base):
             name="fk_purchases_reservation_id_reservations",
         ),
         Index("ix_purchases_customer_id_created_at", "customer_id", "created_at"),
+        Index("ix_purchases_history", "customer_id", "created_at", "id"),
         {"schema": SCHEMA},
     )
 

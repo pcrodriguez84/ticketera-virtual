@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.api.deps import (
@@ -12,9 +12,36 @@ from app.api.deps import (
     SettingsDep,
 )
 from app.application.use_cases import purchases as use_cases
-from app.schemas.purchase import Purchase, PurchaseCreate
+from app.core.errors import AppError
+from app.schemas.purchase import Purchase, PurchaseCreate, PurchasePage
 
 router = APIRouter(tags=["Purchases"])
+
+
+@router.get(
+    "/v1/purchases", response_model=PurchasePage, response_model_exclude_none=True
+)
+def list_purchases(
+    request: Request,
+    actor: CurrentUserDep,
+    repo: PurchaseRepositoryDep,
+    cursor: Annotated[str | None, Query(min_length=1, max_length=1024)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> JSONResponse:
+    if set(request.query_params) - {"cursor", "limit"}:
+        raise AppError(
+            status_code=422, code="VALIDATION_ERROR", message="Unknown parameter"
+        )
+    page = use_cases.list_my_purchases(actor, repo=repo, cursor=cursor, limit=limit)
+    return JSONResponse(
+        content={
+            "items": [
+                p.model_dump(mode="json", by_alias=True, exclude_none=True)
+                for p in page.items
+            ],
+            "nextCursor": page.next_cursor,
+        }
+    )
 
 
 @router.post(

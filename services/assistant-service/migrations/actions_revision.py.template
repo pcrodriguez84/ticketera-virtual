@@ -1,0 +1,19 @@
+"""Template only. Not discoverable by Alembic; chain after A's actual head."""
+
+from alembic import op
+
+from app.actions.models import actions
+
+# Coordination replaces these values using `alembic revision`, never a guessed head.
+revision = "REPLACE_WITH_GENERATED_REVISION"
+down_revision = "REPLACE_WITH_CONFIRMED_A_HEAD"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    actions.create(op.get_bind())
+
+
+def downgrade():
+    actions.drop(op.get_bind())
