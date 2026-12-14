@@ -100,6 +100,23 @@ def test_fixture_exchange(name):
         )
 
 
+def test_list_events_accepts_explicit_null_optional_fields():
+    page = CASES["list_events"]["result"]
+    item = page["items"][0]
+    nullable = item | {
+        "description": None,
+        "venue": item["venue"] | {"address": None},
+    }
+    response = page | {"items": [nullable, *page["items"][1:]]}
+
+    result = registry(lambda req: httpx.Response(200, json=response)).invoke(
+        CASES["list_events"]["call"], CTX
+    )
+
+    assert result["items"][0]["description"] is None
+    assert result["items"][0]["venue"]["address"] is None
+
+
 @pytest.mark.parametrize(
     "call",
     FIXTURES["invalidCalls"]

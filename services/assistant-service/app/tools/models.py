@@ -70,14 +70,14 @@ class Selection(ByEvent):
 class Venue(Closed):
     name: str = Field(min_length=1, max_length=160)
     city: str = Field(min_length=1, max_length=120)
-    address: Annotated[str, Field(max_length=300)] = Field(default=None)
+    address: Annotated[str, Field(max_length=300)] | None = Field(default=None)
 
 
 class Event(Projection):
     id: UUID
     ownerId: UUID
     title: str
-    description: str = Field(default=None)
+    description: Annotated[str, Field(max_length=5000)] | None = Field(default=None)
     startsAt: AwareDatetime
     endsAt: AwareDatetime
     venue: Venue
