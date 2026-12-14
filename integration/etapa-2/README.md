@@ -21,7 +21,7 @@ bash integration/etapa-2/run.sh check
 
 `logs` muestra estado y diagnósticos filtrados. `check` prueba la configuración de Nginx, el término correcto de la migración y los healthchecks de PostgreSQL, Redis y Assistant. A través del puerto publicado espera 401 en recomendaciones y chat sin JWT, y 404 para internos. No consume stock ni crea usuarios.
 
-Abrir `http://127.0.0.1:8082/`. Con una sesión `CUSTOMER`, **Buscador semántico** acepta preferencias y muestra motivos y señales del ranking; **Chatbot IA** usa RAG y tarjetas, y ofrece confirmación separada para cada propuesta. **Mis entradas** consulta el historial propio en Sales. Un evento recién publicado puede tardar hasta el siguiente barrido (intervalo predeterminado: 300 s).
+Abrir `http://127.0.0.1:8082/`. Con una sesión `CUSTOMER`, **Buscador semántico** acepta preferencias y muestra motivos y señales del ranking; **Chatbot IA** usa RAG, interpreta pedidos naturales de disponibilidad, reserva y compra mediante tarjetas, y ofrece confirmación humana separada para cada propuesta. Los comandos estructurados permanecen como fallback y el foco «ese evento» dura solo la sesión de la pestaña. **Mis entradas** consulta el historial propio en Sales. Un evento recién publicado puede tardar hasta el siguiente barrido (intervalo predeterminado: 300 s).
 
 ## Catálogo demo y validación I4
 
@@ -78,6 +78,16 @@ bash integration/etapa-2/run.sh a8-compare disabled
 El buscador debe devolver resultados; el chat debe etiquetar el fallback con fuentes verificadas. `a8-disable` desmonta y elimina el archivo secreto del host tras la recreación. Para dejar habilitado Gemini después de la prueba, volver a ejecutar `bash integration/etapa-2/run.sh a8-enable`. Si falla una actualización, conservar el proyecto: se puede repetir `a8-disable` para recuperar las dos vistas sin proveedor.
 
 **Resultados verificados en el host Ubuntu (evidencia del usuario).** Con `gemini-3.5-flash-lite`, el buscador midió **1518 ms y cero llamadas LLM**; el chat **2536 ms y una llamada**, adaptador **2315,57 ms** y **178/129/307 tokens** entrada/salida/total; recuperó **3 eventos**, verificó **3 citas** y no emitió advertencias. Deshabilitado: buscador **697 ms**, chat **200 ms**, cero llamadas, **3 eventos/3 citas** y `LLM_UNAVAILABLE`. Las mediciones son exploratorias y el historial de compras varió entre corridas; no son un benchmark. La comparación manual de ambas pestañas con la misma consulta dio resultados idénticos. Se validaron la reserva de dos entradas para «Rock bajo las estrellas» (zona GA) mediante propuesta y confirmación humana, la recuperación de la reserva tras reingresar, una compra independiente `CONFIRMED` con emisión de dos entradas y la personalización por historial. Límites: las operaciones transaccionales requieren comandos estructurados con UUID y código de zona; el historial conversacional no se conserva al cerrar sesión; hubo un cierre y nuevo inicio de sesión durante la prueba con causa no confirmada.
+
+## Cierre documental A9 — evidencia real y pendientes
+
+Commits incorporados: `b171b92` (intenciones naturales y contexto), `851f51e` (nulabilidad del catálogo) y `923fd92` (modelo y timeout configurables mediante Compose).
+
+La validación real del usuario comprobó disponibilidad en lenguaje natural, reserva de dos entradas mediante contexto conversacional, compra con propuesta y confirmación humana, consulta del historial de compras/entradas y persistencia de compras entre redespliegues. Las confirmaciones humanas independientes se mantuvieron.
+
+`gemini-3.5-flash-lite` presentó fallas intermitentes `timeout` y `provider_error`. Se configuró `gemini-3.1-flash-lite` manteniendo 8 s de timeout: la disponibilidad fue exitosa y la siguiente solicitud de reserva activó el modo degradado. El fallback funcionó ante la indisponibilidad del proveedor. La estabilización externa queda diferida como mejora posterior al cierre de la entrega.
+
+**A9.4 queda parcialmente validada y sin marcar.** Una compra solicitada íntegramente en lenguaje natural y la regresión final siguen pendientes; no se inicia A10. Detalle y evidencia previa en `docs/bitacora-integracion-etapa-2.md`.
 
 ## Recuperación de configuración tras reiniciar el host (A8.1)
 

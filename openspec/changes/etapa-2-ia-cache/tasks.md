@@ -33,4 +33,4 @@ Los identificadores A/B/C son independientes. Cada bloque parte de la misma base
 - [x] 5.1 A9.1 Interpretar el turno con Gemini mediante esquema cerrado; probar minimización del envío y logs, rechazo de salidas inválidas y degradación con transporte controlado.
 - [x] 5.2 A9.2 Resolver evento exacto o parcial único, cantidad, zona y reserva propia elegible; probar cero, una y varias opciones y asientos requeridos.
 - [x] 5.3 A9.3 Integrar registro, foco efímero y presentación sin UUID innecesarios; probar aclaración entre turnos, cambio de sesión, fallback y máximo de una llamada por turno.
-- [ ] 5.4 A9.4 Verificar contratos, documentar y demostrar el recorrido de reserva y compra con consentimientos independientes y regresión final.
+- [ ] 5.4 A9.4 **Parcialmente validada:** contratos y recorrido real de disponibilidad, reserva contextual, compra confirmada, historial y persistencia verificados; pendientes la compra solicitada íntegramente en lenguaje natural y la regresión final.
