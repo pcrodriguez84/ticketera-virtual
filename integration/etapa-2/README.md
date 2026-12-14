@@ -23,6 +23,8 @@ bash integration/etapa-2/run.sh check
 
 Abrir `http://127.0.0.1:8082/`. Con una sesión `CUSTOMER`, **Buscador semántico** acepta preferencias y muestra motivos y señales del ranking; **Chatbot IA** usa RAG, interpreta pedidos naturales de disponibilidad, reserva y compra mediante tarjetas, y ofrece confirmación humana separada para cada propuesta. Los comandos estructurados permanecen como fallback y el foco «ese evento» dura solo la sesión de la pestaña. **Mis entradas** consulta el historial propio en Sales. Un evento recién publicado puede tardar hasta el siguiente barrido (intervalo predeterminado: 300 s).
 
+**Elegir el modo antes de preparar:** los comandos de arriba crean una corrida **efímera nueva**. Para usar volúmenes locales persistentes por primera vez o reanudar una corrida existente, usar la [sección A8.2](#persistencia-entre-reinicios-del-host-a82); no recrear el proyecto existente como si fuera nuevo. El control final reportado en Ubuntu fue `PASS nginx, migration, health and Assistant route boundaries`, con `gemini-3.1-flash-lite` y 8 s de timeout. La evidencia funcional se registra por separado en la [bitácora](../../docs/bitacora-integracion-etapa-2.md).
+
 ## Catálogo demo y validación I4
 
 Con la corrida levantada:
@@ -87,7 +89,7 @@ La validación real del usuario comprobó disponibilidad en lenguaje natural, re
 
 `gemini-3.5-flash-lite` presentó fallas intermitentes `timeout` y `provider_error`. Se configuró `gemini-3.1-flash-lite` manteniendo 8 s de timeout: la disponibilidad fue exitosa y la siguiente solicitud de reserva activó el modo degradado. El fallback funcionó ante la indisponibilidad del proveedor. La estabilización externa queda diferida como mejora posterior al cierre de la entrega.
 
-**A9.4 queda parcialmente validada y sin marcar.** Una compra solicitada íntegramente en lenguaje natural y la regresión final siguen pendientes; no se inicia A10. Detalle y evidencia previa en `docs/bitacora-integracion-etapa-2.md`.
+**A9.4 queda parcialmente validada y sin marcar.** La regresión final local pasó (1677 pruebas); falta la compra solicitada íntegramente en lenguaje natural en el entorno desplegado. No se inicia A10. Ver la [bitácora](../../docs/bitacora-integracion-etapa-2.md).
 
 ## Recuperación de configuración tras reiniciar el host (A8.1)
 

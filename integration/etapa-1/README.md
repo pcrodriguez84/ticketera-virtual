@@ -1,5 +1,7 @@
 # Etapa I · integración, demostración y reproducibilidad
 
+Esta guía reproduce el núcleo de tres servicios. Para la entrega final con Assistant, caché y reanudación persistente usar la [guía de Etapa II](../etapa-2/README.md); no aplicar la limpieza de la corrida efímera a una demostración que deba conservar sus compras.
+
 **Última validación en Ubuntu:** `etapa1-daab106afa199e837edc82cd44a8c314`, frontend en `127.0.0.1:8081`, compra `fc888bb3-ed43-434c-acb8-088338e12de7`. La [matriz de cierre](../../docs/cumplimiento-etapa-1.md) documenta los resultados del smoke y la corrección del falso rechazo de `prepare`.
 
 ## Estado de cierre C2 — evidencia real del 09/12/2026

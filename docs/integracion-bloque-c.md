@@ -1,6 +1,6 @@
 # Integración del bloque C con Assistant
 
-Estado: C1–C5 verificados en la rama `feature/assistant-tools-ui-c` (base `42bf450`). La integración coordinada I-01/I-02 sigue pendiente: este documento fija el contrato, el cableado esperado y lo que falta para ejecutarla. No se modificaron archivos de A ni se declaró completada la integración general.
+**Alcance histórico:** C1–C5 en `feature/assistant-tools-ui-c` (base `42bf450`). Los ejemplos siguientes describen la interfaz de integración probada por el bloque. Posteriormente `1940dba` incorporó esta variante, I-02 se verificó en Ubuntu e I-01 quedó parcial por la revisión formal. Para la comparación con la contribución independiente ver [decisión de integración](../DECISIONES-consolidado.md#bloque-c).
 
 ## Piezas y responsabilidades
 

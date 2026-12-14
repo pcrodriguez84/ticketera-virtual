@@ -1,13 +1,13 @@
 # Diseño técnico — Etapa I: Event Service
 
-> **Estado:** propuesta técnica de trabajo, pendiente de revisión por el equipo.
+> **Lectura al cierre:** diseño incremental con cortes históricos. Implementación y pruebas se concilian en [tasks.md](tasks.md); no se presume ratificación grupal de todo lo propuesto.
 > **Cambio OpenSpec:** `etapa-1-core-ticketera`.
 > **Alcance de este documento:** diseño detallado de `event-service` y de sus fronteras con Identity y Sales. El `proposal.md` general también contempla los otros dos servicios, cuyos diseños internos corresponden a sus responsables.
 > **Fuentes contractuales:** `docs/contracts-etapa-1.md`, `docs/api/events-openapi.yaml`, `docs/api/sales-openapi.yaml`, `docs/api/identity-openapi.yaml`, `docs/events/event.published.v1.schema.json` y las capacidades `event-management` / `event-publication-integration` de este cambio.
 
 ## 1. Contexto, objetivos y límites
 
-**Integración P4B-A (09/12/2026, validada en el tercer intento):** `compose.integration.yaml` materializa las fronteras en una red interna por corrida. Las APIs se esperan por sondas independientes; el catálogo público de Event comprueba además su acceso SQL. La publicación exige readiness de Sales con token de Identity; Sales consulta Event con su propia identidad. En la evidencia histórica del Bloque A, una cola enlazada recibió el Outbox sin consumidor de Sales. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6 sin debilitar guardas (secuencias vs. índices, `pg_settings` con `UPDATE` a `PUBLIC`, y TOAST de tablas Identity). Procedimiento, evidencia y correcciones: [runbook](../../../integration/etapa-1/README.md). El Bloque B se especifica en la sección SALES-B.
+**Integración P4B-A (09/12/2026, validada en el tercer intento):** `compose.integration.yaml` materializa las fronteras en una red interna por corrida. Las APIs se esperan por sondas independientes; el catálogo público de Event comprueba además su acceso SQL. La publicación exige readiness de Sales con token de Identity; Sales consulta Event con su propia identidad. En la evidencia histórica del Bloque A, una cola enlazada recibió el Outbox sin consumidor de Sales. Se corrigieron tres incompatibilidades reales de PostgreSQL 17/B6 sin debilitar guardas (secuencias vs. índices, `pg_settings` con `UPDATE` a `PUBLIC`, y TOAST de tablas Identity). Procedimiento, evidencia y correcciones: [runbook](../../../../integration/etapa-1/README.md). El Bloque B se especifica en la sección SALES-B.
 
 La Etapa I requiere crear, editar, publicar y consultar eventos. `event-service` es dueño de los metadatos y del estado de publicación, **no** del inventario, las reservas, los asientos, los pagos ni los usuarios. Se integra con:
 

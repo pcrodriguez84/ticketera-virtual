@@ -1,7 +1,7 @@
 # Change: etapa-1-core-ticketera
 
-> **Estado:** change activo con el alcance Etapa I implementado y C2 validado funcionalmente; regresión final, nueva CI, reproducción cruzada y ratificación grupal pendientes. No archivado.
->> **Base:** `README.md`, `DECISIONES-consolidado.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.
+> **Estado de entrega:** núcleo integrado y demostrado en Ubuntu; regresión y CI registradas en la [matriz](../../../../docs/cumplimiento-etapa-1.md). Reproducción cruzada y ratificación grupal pendientes. No archivado. Las referencias a «propuesto» en el diseño original son históricas, no un inventario del software actual.
+> **Base:** `README.md`, `DECISIONES-consolidado.md`, `compose.yaml` y `openspec/config.yaml` compartidos por el grupo.
 > **Etapa:** I — Core (backend, APIs, autenticación, compra de tickets y mockups).
 
 > **Ampliación Identity (24/11/2026):** Etapa A técnica aprobada por su responsable y registrada en `8ca46e9`. Se incorpora la propuesta funcional `specs/authentication/spec.md` y secciones aditivas propias en design/tasks; su revisión grupal sigue pendiente. El estado histórico de las secciones de Event/Sales no se redefine por esta ampliación.
@@ -72,7 +72,7 @@ Los contratos con ejemplos JSON, errores, reglas de autorización, temporizació
 - `event-management`: administración, publicación y catálogo.
 - `ticket-inventory`: zonas, asientos, cupos y disponibilidad.
 - `ticket-purchasing`: reservas, expiración, confirmación simulada, concurrencia e idempotencia.
-- `http-request-logging`: resultado, correlación y duración de requests.
+- Logging HTTP: criterio transversal (resultado, correlación y duración), inicialmente previsto como `http-request-logging`; se implementó en los middlewares y se verificó en C1.4, sin un directorio de delta independiente. El archivo de este change consolidaría cinco capacidades, no seis.
 - `event-publication-integration`: consulta de preparación y publicación/consumo de evento `event.published.v1`.
 
 ### Modified Capabilities

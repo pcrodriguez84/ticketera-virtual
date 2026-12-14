@@ -295,3 +295,9 @@ Cierre: sin cambios funcionales, A10, estabilización de Gemini, Docker, commits
 **Formato Identity:** se aplicó `ruff format` únicamente a `tests/infrastructure/test_compose_integration.py` y `tests/infrastructure/test_migration_online.py`, sin cambios de lógica funcional.
 
 **Validación local acotada:** `.github/workflows/ci.yml` pasó `yaml.safe_load`; Ruff `check` y `format --check` sobre los dos archivos Identity conformes (**2 files already formatted**); `git diff --check` conforme. No se repitió la regresión de 1677 pruebas, no se ejecutó Docker y no hubo cambios en Gemini, A10, commits, push, merge ni archive.
+
+### Evidencia posterior al arreglo: CI y despliegue de entrega
+
+El [run 49202064219 · CI #26](https://github.com/pcrodriguez84/ticketera-virtual/actions/runs/49202064219) de `integration/etapa-2`, commit `532a945`, finalizó con `success`. Se contrastaron los metadatos públicos: inicio 02:58:33 UTC, actualización final 02:59:38 UTC (65 s) y los tres jobs exitosos. El equipo reporta 931 aprobadas en Identity, 195 en Event y 336 en Sales: **1462, cero fallos y cero omisiones**. La consulta de metadatos no es un nuevo cómputo desde JUnit. Este resultado cierra el incidente de las nueve omisiones del runner Event; las 1677 locales y las 1462 remotas no se suman.
+
+En Ubuntu el equipo ejecutó `bash integration/etapa-2/run.sh check` y obtuvo `PASS nginx, migration, health and Assistant route boundaries`. Configuración activa observada: proveedor Gemini, `gemini-3.1-flash-lite`, timeout de 8 s. Acredita salud, migración, Nginx y fronteras de ruta en esa corrida; no es una prueba de compra ni un indicador de disponibilidad continua del proveedor. Se mantienen los límites de I-01, I-03 y A9.4.

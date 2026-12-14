@@ -1,3 +1,6 @@
+## Purpose
+Definir la creación, edición y visibilidad de los eventos y la autoridad del organizador sobre sus metadatos públicos.
+
 ## ADDED Requirements
 
 ### Requirement: Crear eventos en estado borrador

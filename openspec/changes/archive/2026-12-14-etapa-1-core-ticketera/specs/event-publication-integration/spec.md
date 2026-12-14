@@ -1,3 +1,6 @@
+## Purpose
+Coordinar la preparación del inventario y comunicar la publicación sin perder el hecho de negocio ni duplicar efectos en Sales.
+
 ## ADDED Requirements
 
 ### Requirement: Publicar únicamente eventos propios con inventario preparado
