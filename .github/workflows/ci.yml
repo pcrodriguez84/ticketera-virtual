@@ -49,6 +49,11 @@ jobs:
           python -m pip check
       - name: Ruff
         run: ruff check .
+      - name: Install Redis for Event tests
+        if: matrix.service == 'event-service'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y redis-server
       - name: Tests
         if: matrix.service != 'identity-service'
         env:

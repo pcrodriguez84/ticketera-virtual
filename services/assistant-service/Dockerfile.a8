@@ -1,0 +1,4 @@
+# La imagen I4 de esta misma corrida ya contiene dependencias y el snapshot offline.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY app /srv/assistant/app

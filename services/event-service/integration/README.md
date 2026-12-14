@@ -1,5 +1,7 @@
 # Etapa 7 - Integración Event Service (B1, Ubuntu/SSH)
 
+Esta guía conserva el arnés **ES7 de Event**, anterior a la integración conjunta. Para la entrega de cuatro servicios usar el [runbook de II](../../../integration/etapa-2/README.md). Event sigue siendo autoridad del catálogo; Redis afecta solo al listado público anónimo. La [medición B4](../../../docs/benchmarks/catalog-cache-b4.md) y la [bitácora de integración](../../../docs/bitacora-integracion-etapa-2.md) distinguen las pruebas de caché de los recorridos E2E.
+
 Esta carpeta/compose **no modifica** `compose.yaml` raíz ni infraestructura compartida.
 
 ## Objetivo

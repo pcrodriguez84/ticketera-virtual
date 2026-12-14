@@ -267,8 +267,10 @@ components:
           minLength: 3
           maxLength: 180
         description:
-          type: string
-          maxLength: 5000
+          anyOf:
+          - type: string
+            maxLength: 5000
+          - type: 'null'
         startsAt: &id009
           type: string
           format: date-time
@@ -285,8 +287,10 @@ components:
           minLength: 3
           maxLength: 180
         description:
-          type: string
-          maxLength: 5000
+          anyOf:
+          - type: string
+            maxLength: 5000
+          - type: 'null'
         startsAt: *id009
         endsAt: *id009
         venue:
@@ -307,8 +311,10 @@ components:
           minLength: 1
           maxLength: 120
         address:
-          type: string
-          maxLength: 300
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
     Event:
       type: object
       required:
@@ -328,7 +334,10 @@ components:
         title:
           type: string
         description:
-          type: string
+          anyOf:
+          - type: string
+            maxLength: 5000
+          - type: 'null'
         startsAt: *id009
         endsAt: *id009
         venue:

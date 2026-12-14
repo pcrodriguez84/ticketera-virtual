@@ -1,0 +1,16 @@
+# Solo para Assistant con Gemini. Sin puertos publicados ni secretos de build.
+services:
+  assistant-service:
+    networks: [isolated, assistant_egress]
+    secrets: [gemini_key]
+    environment:
+      ASSISTANT_LLM_PROVIDER: gemini
+      ASSISTANT_GEMINI_KEY_FILE: /run/secrets/gemini_key
+      ASSISTANT_LLM_MODEL: ${ASSISTANT_LLM_MODEL:-gemini-3.5-flash-lite}
+      ASSISTANT_LLM_TIMEOUT_SECONDS: ${ASSISTANT_LLM_TIMEOUT_SECONDS:-8}
+
+networks:
+  assistant_egress: {driver: bridge}
+secrets:
+  gemini_key:
+    file: ${A8_SECRET_FILE:?}

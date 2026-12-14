@@ -4,7 +4,8 @@
 
 Registrar la evolución de los entregables documentales y distinguir **implementación**, **verificación** y **aprobación grupal**. Las entradas históricas resumen artefactos versionados y evidencias ya documentadas; no atribuyen ratificación a los tres integrantes ni convierten resultados históricos en una regresión actual.
 
-## Registro cronológico
+<a id="inventario"></a>
+## Registro cronológico e inventario de evidencias
 
 | Fecha | Hito documental | Archivos de respaldo | Estado / límite registrado |
 |---|---|---|---|
@@ -92,3 +93,65 @@ El inspector admite para `prepare` el mapa vacío o la única clave `none` y sig
 ## 10/12/2026 — Cierre documental posterior a la validación
 
 La [matriz de cierre](cumplimiento-etapa-1.md) incorpora las evidencias finales comunicadas: CI verde en `180c2e7` (1440 aprobadas y Ruff conforme) y arranque limpio con el inspector corregido en Ubuntu. En la corrida `etapa1-daab106afa199e837edc82cd44a8c314` se verificaron el flujo RabbitMQ, la compra `fc888bb3-ed43-434c-acb8-088338e12de7`, su replay y dos tickets persistidos. Los registros anteriores describen el estado al momento de cada comprobación.
+
+<a id="archivo"></a>
+## 14/12/2026 — Consolidación documental y preparación del archivo
+
+Se actualizaron `README.md`, `DECISIONES-consolidado.md` y `CONTRIBUTE.md` para presentar el sistema completo, conservar la trazabilidad ADR y explicar la práctica real del equipo. Se añadieron cinco SVG en `docs/diagrams/` y se ajustaron guías de integración y servicio para distinguir los cortes históricos de la entrega final. No se modificaron código funcional, pruebas, dependencias, workflow, Compose ni contratos OpenAPI/JSON Schema; no se ejecutaron Docker, suites ni CI durante esta consolidación.
+
+**Estado de los changes, sin archivar:**
+
+| Change | Tareas | Lectura |
+|---|---:|---|
+| `etapa-1-core-ticketera` | 84/115 | Funcionalidad y pruebas principales conciliadas. Las 31 casillas abiertas se clasifican en las [tareas de Etapa I](../openspec/changes/archive/2026-12-14-etapa-1-core-ticketera/tasks.md#conciliacion-archivo) entre evidencia parcial, ratificación de proceso y trabajo diferido; no se marcaron por cortesía. |
+| `etapa-2-ia-cache` | 20/23 | I-01 e I-03 requieren constancia formal o una prueba desplegada específica; A9.4 mantiene el límite de la compra solicitada íntegramente en lenguaje natural. |
+
+`openspec validate` estricto aceptó ambos deltas. El archivo normal actualizaría las specs principales; **no** corresponde usar `--skip-specs` como atajo para estos changes. Tampoco se justifica `--no-validate`. El orden recomendado, una vez exista decisión explícita del equipo y se hayan aceptado o resuelto las limitaciones anteriores, es:
+
+```bash
+openspec validate etapa-1-core-ticketera --strict
+openspec archive etapa-1-core-ticketera --yes
+openspec validate etapa-2-ia-cache --strict
+openspec archive etapa-2-ia-cache --yes
+openspec list
+git status --short
+```
+
+Etapa I se archiva primero porque fija las capacidades base que II extiende. Después de cada archivado deben revisarse el movimiento del change y la actualización de `openspec/specs/`; commit, push y PR requieren autorización separada. El PR de integración de I no reemplaza C3.10: el change raíz sigue activo hasta ejecutar este procedimiento.
+
+### Ratificación grupal y autorización de archivado — 14/12/2026
+
+Los integrantes del Grupo 3 acuerdan cerrar la entrega académica y proceder al archivado de los changes `etapa-1-core-ticketera` y `etapa-2-ia-cache`, aceptando expresamente las limitaciones técnicas, funcionales y de validación documentadas.
+
+Se acuerda:
+
+- Aceptar como excepción la falta de reproducción completa del entorno en las computadoras de los demás integrantes.
+- Considerar no bloqueante la validación específica pendiente de DLQ y las restantes comprobaciones de fallos no acreditadas.
+- Aceptar las limitaciones pendientes de revisión cruzada de contratos, ADR y procedimientos de integración.
+- Diferir la validación de la compra solicitada íntegramente en lenguaje natural en el entorno desplegado.
+- Mantener las tareas no verificadas como pendientes, sin alterar retrospectivamente los criterios originales ni atribuir evidencias inexistentes.
+- Autorizar excepcionalmente el archivado de ambas etapas, dejando constancia de que este cierre académico no implica el cumplimiento íntegro de todas las tareas.
+
+Esta decisión grupal permite proceder al archivado como excepción al criterio de bloqueo original de C3.10, preservando la trazabilidad de los requerimientos, las evidencias y las limitaciones.
+
+### Resultado del archivado — 14/12/2026
+
+Con la conformidad grupal registrada, se ejecutó el archivado normal de ambos changes, respetando el orden de dependencia entre las etapas.
+
+| Change archivado | Capacidades | Requerimientos | Tareas acreditadas | Pendientes |
+|---|---:|---:|---:|---:|
+| Etapa I | 5 | 59 | 84/115 | 31 |
+| Etapa II | 8 | 13 | 20/23 | 3 |
+| **Total** | **13** | **72** | **104/138** | **34** |
+
+Resultados finales:
+
+- Ambos changes archivados en `openspec/changes/archive/`, con fecha 14/12/2026.
+- Ningún change activo.
+- Validación estricta de OpenSpec: 13 especificaciones aprobadas y 0 fallidas.
+- Corrección documental de las secciones Purpose de ticket-inventory y ticket-purchasing, sin modificar requerimientos ni escenarios.
+- Actualización de referencias documentales y corrección de 11 enlaces relativos internos afectados por el archivado.
+- Sin enlaces locales rotos detectados en la documentación propia durante el control realizado.
+- Conservación de las 34 tareas pendientes y de las limitaciones aceptadas por el equipo.
+
+El cierre se realizó sin modificaciones funcionales ni nuevas ejecuciones de las suites de regresión. Se mantienen las evidencias técnicas previamente registradas.

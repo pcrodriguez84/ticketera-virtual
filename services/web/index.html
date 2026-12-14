@@ -72,6 +72,12 @@
       cursor: pointer;
     }
     button.secondary { background: #454d70; }
+    [role=tablist] { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    [role=tab][aria-selected=false] { background: #454d70; }
+    #search-tab[aria-selected=true], #recommend { background: #315fa8; }
+    #chat-tab[aria-selected=true], #chat-form button { background: #24745a; }
+    .chat-user, .chat-answer { padding: .6rem; border-left: 3px solid #729dea; white-space: pre-wrap; }
+    .chat-answer { border-color: #55bc96; }
     button:disabled { cursor: wait; opacity: 0.6; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
     .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
@@ -84,6 +90,8 @@
     .status { color: var(--muted); font-size: 0.875rem; }
     .status.ok { color: var(--ok); }
     .status.bad { color: var(--bad); }
+    #chat-log { display: grid; gap: .75rem; overflow-wrap: anywhere; }
+    #chat-log:not(:empty) { margin: 1rem 0; }
     ul { padding-left: 1.25rem; }
     code { overflow-wrap: anywhere; }
     footer { margin-top: 1.5rem; color: var(--muted); text-align: center; font-size: 0.8rem; }
@@ -142,13 +150,13 @@
     <section id="checkout" class="panel" aria-labelledby="checkout-title" hidden>
       <h2 id="checkout-title">Reserva y pago simulado</h2>
       <p id="reservation-summary"></p>
-      <p class="muted">La reserva es temporal. La confirmación utiliza el pago simulado del servidor; no se solicitan datos de tarjeta.</p>
+      <p class="muted">Compra simulada · precio no informado. La reserva es temporal; no se solicitan datos de tarjeta.</p>
       <button id="purchase-button" type="button">Confirmar compra</button>
     </section>
 
     <section id="tickets-section" class="panel" aria-labelledby="tickets-title" hidden>
       <h2 id="tickets-title">Mis entradas</h2>
-      <p class="muted">Se consultan las compras guardadas en este navegador. También podés recuperar una compra propia por su ID.</p>
+      <p class="muted">El historial del cliente se consulta en Sales. También podés consultar una compra por su ID.</p>
       <form id="purchase-lookup-form" class="actions">
         <label>ID de compra
           <input name="purchaseId" required />
@@ -156,6 +164,8 @@
         <button type="submit" class="secondary">Consultar compra</button>
       </form>
       <div id="tickets"></div>
+      <button id="more-tickets" type="button" class="secondary" hidden>Ver más compras</button>
+      <div id="purchase-detail"></div>
     </section>
 
     <section id="organizer-section" class="panel" aria-labelledby="organizer-title" hidden>
@@ -201,12 +211,42 @@
       </div>
     </section>
 
-    <!-- Etapa II: incorporar aquí el chatbot, sin cambiar el proxy de los servicios existentes. -->
-    <section id="chatbot-etapa-2" class="panel" hidden></section>
+    <section id="chatbot-etapa-2" class="panel" aria-label="Descubrí eventos" hidden>
+      <div role="tablist" aria-label="Descubrí eventos">
+        <button id="search-tab" type="button" role="tab" aria-selected="true" aria-controls="search-panel">Buscador semántico</button>
+        <button id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat-panel" tabindex="-1">Chatbot IA</button>
+      </div>
+      <div role="tabpanel" id="search-panel" aria-labelledby="search-tab">
+      <h2>Encontrá tu próximo evento</h2>
+      <p class="muted">Recomendaciones personalizadas sin IA generativa</p>
+      <form id="search-form">
+        <label>Tu consulta<textarea name="message" required maxlength="500" rows="2"></textarea></label>
+        <div class="actions">
+          <button type="submit" id="recommend">Buscar</button>
+        </div>
+        <label>Preferencias para recomendaciones (opcional, separadas por comas)
+          <input name="preferences" maxlength="1209" placeholder="Jazz, teatro" />
+        </label>
+      </form>
+      <p id="search-status" class="status" role="status"></p>
+      <div id="search-log" aria-live="polite"></div>
+      </div>
+      <div role="tabpanel" id="chat-panel" aria-labelledby="chat-tab" hidden>
+      <h2>Asistente inteligente</h2>
+      <p class="muted">RAG + Google Gemini</p>
+      <div id="chat-log" role="log" aria-label="Conversación"></div>
+      <form id="chat-form">
+        <label>Tu mensaje<textarea name="message" required maxlength="2000" rows="2"></textarea></label>
+        <button type="submit">Enviar</button>
+      </form>
+      <p id="chat-status" class="status" role="status"></p>
+      </div>
+    </section>
   </main>
 
   <footer>Demostración académica — pagos simulados, sin transacciones reales.</footer>
 
+  <script src="assistant.js"></script>
   <script>
     "use strict";
 
@@ -241,12 +281,14 @@
       if (body !== undefined) requestHeaders["Content-Type"] = "application/json";
       if (auth && state.token) requestHeaders.Authorization = `Bearer ${state.token}`;
 
+      const token = state.token;
       let response;
       try {
         response = await fetch(`/api/${service}${path}`, {
           method,
           headers: requestHeaders,
-          body: body === undefined ? undefined : JSON.stringify(body)
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: options.signal
         });
       } catch {
         throw new Error("No se pudo conectar con el servicio.");
@@ -254,14 +296,22 @@
 
       const data = response.status === 204 ? null : await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 401 && auth && state.token) clearSession();
+        if (response.status === 401 && auth && token && state.token === token) clearSession();
         const detail = data?.message || data?.detail;
-        throw new Error(typeof detail === "string" ? detail : `La solicitud falló (HTTP ${response.status}).`);
+        const error = new Error(typeof detail === "string" ? detail : `La solicitud falló (HTTP ${response.status}).`);
+        error.status = response.status;
+        error.code = data?.code;
+        throw error;
       }
       return data;
     }
 
     function renderSession() {
+      assistant.reset();
+      ticketCursor = null;
+      byId("more-tickets").hidden = true;
+      byId("tickets").replaceChildren();
+      byId("purchase-detail").replaceChildren();
       byId("anonymous-session").hidden = Boolean(state.user);
       byId("authenticated-session").hidden = !state.user;
       byId("organizer-section").hidden = !canOrganize();
@@ -356,9 +406,11 @@
     async function reserve(eventId, card) {
       if (!state.user) throw new Error("Iniciá sesión como cliente para reservar.");
       if (!canBuy()) throw new Error("El usuario actual no tiene rol CUSTOMER o ADMIN.");
+      const me = state.user;
       const quantity = Number(card.querySelector(".ticket-quantity").value);
       if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Ingresá una cantidad válida.");
       const availability = await api("sales", `/v1/events/${encodeURIComponent(eventId)}/availability`, { auth: false });
+      if (me !== state.user) return;
       const zone = availability.zones.find((item) => item.kind === "GENERAL");
       if (!zone) throw new Error("Este evento no ofrece inventario GENERAL en la demostración.");
       if (quantity > zone.available) throw new Error("La cantidad supera la disponibilidad informada.");
@@ -373,6 +425,7 @@
         headers: { "Idempotency-Key": attempt.key },
         body: { eventId, selections: [{ zoneCode: zone.code, quantity }] }
       });
+      if (me !== state.user) return;
       state.reservation = reservation;
       state.reservation.purchaseKey = crypto.randomUUID();
       state.reservationAttempt = null;
@@ -381,46 +434,33 @@
       byId("checkout").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
-    function savedPurchaseIds() {
-      if (!state.user) return [];
+    const assistant = createAssistantUI({ api, byId, formatDate, user: () => state.user,
+      refreshHistory: () => loadTickets().catch(error => notify(error.message, true)) });
+    let ticketCursor = null;
+    let ticketRequest = 0;
+    async function loadTickets(more = false) {
+      if (!state.user?.roles.includes("CUSTOMER")) return;
+      const me = state.user, request = ++ticketRequest;
+      const current = () => me === state.user && request === ticketRequest;
+      const output = byId("tickets"), button = byId("more-tickets");
+      const cursor = more ? ticketCursor : null;
+      if (!more) output.textContent = "Consultando compras…";
+      button.disabled = true;
       try {
-        const ids = JSON.parse(localStorage.getItem(`ticketera.purchases.${state.user.id}`) || "[]");
-        return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
-      } catch {
-        return [];
-      }
+        const page = await api("sales", "/v1/purchases?limit=20" + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""));
+        if (!current()) return;
+        const cards = assistant.history(page);
+        if (!more) output.replaceChildren();
+        output.append(cards);
+        ticketCursor = page.nextCursor;
+        button.hidden = !ticketCursor;
+      } catch (error) {
+        if (!current()) return;
+        if (!more) { output.textContent = "Historial no disponible."; button.hidden = true; }
+        throw error;
+      } finally { if (current()) button.disabled = false; }
     }
-
-    function savePurchaseId(id) {
-      const key = `ticketera.purchases.${state.user.id}`;
-      const ids = [id, ...savedPurchaseIds().filter((savedId) => savedId !== id)];
-      localStorage.setItem(key, JSON.stringify(ids));
-    }
-
-    async function loadTickets() {
-      if (!state.user) return;
-      const ids = savedPurchaseIds();
-      if (!ids.length) {
-        byId("tickets").innerHTML = '<p class="muted">Todavía no hay compras registradas en este navegador.</p>';
-        return;
-      }
-      byId("tickets").textContent = "Consultando compras...";
-      const purchases = await Promise.allSettled(ids.map((id) =>
-        api("sales", `/v1/purchases/${encodeURIComponent(id)}`)
-      ));
-      byId("tickets").innerHTML = purchases.map((result, index) => {
-        if (result.status === "rejected") {
-          return `<p class="notice error">No se pudo consultar la compra ${escapeHtml(ids[index])}: ${escapeHtml(result.reason.message)}</p>`;
-        }
-        const purchase = result.value;
-        return `<article class="purchase-card">
-          <h3>Compra ${escapeHtml(purchase.id)}</h3>
-          <p>${escapeHtml(purchase.status)} — ${escapeHtml(formatDate(purchase.createdAt))}</p>
-          <ul>${purchase.tickets.map((ticket) => `<li>Entrada <code>${escapeHtml(ticket.id)}</code><br />
-            Evento <code>${escapeHtml(ticket.eventId)}</code> — zona ${escapeHtml(ticket.zoneCode)}${ticket.seatCode ? ` — butaca ${escapeHtml(ticket.seatCode)}` : ""}</li>`).join("")}</ul>
-        </article>`;
-      }).join("");
-    }
+    byId("more-tickets").addEventListener("click", () => loadTickets(true).catch(error => notify(error.message, true)));
 
     function onSubmit(id, handler) {
       byId(id).addEventListener("submit", async (event) => {
@@ -505,15 +545,17 @@
       onButton(event.currentTarget, async () => {
         if (!state.reservation) throw new Error("No hay una reserva activa en esta página.");
         const reservation = state.reservation;
+        const me = state.user;
         const purchase = await api("sales", "/v1/purchases", {
           method: "POST",
           headers: { "Idempotency-Key": reservation.purchaseKey },
           body: { reservationId: reservation.id }
         });
-        savePurchaseId(purchase.id);
+        if (me !== state.user) return;
         state.reservation = null;
         renderCheckout();
         notify(`Compra confirmada: ${purchase.id}. Se emitieron ${purchase.tickets.length} entradas.`);
+        byId("purchase-detail").replaceChildren(assistant.purchase(purchase));
         await loadTickets();
         byId("tickets-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
       })
@@ -521,11 +563,12 @@
 
     onSubmit("purchase-lookup-form", async (values, form) => {
       const id = values.get("purchaseId").trim();
-      await api("sales", `/v1/purchases/${encodeURIComponent(id)}`);
-      savePurchaseId(id);
+      const me = state.user;
+      const purchase = await api("sales", `/v1/purchases/${encodeURIComponent(id)}`);
+      if (state.user !== me) return;
+      byId("purchase-detail").replaceChildren(assistant.purchase(purchase));
       form.reset();
-      await loadTickets();
-      notify("Compra consultada y agregada al listado de este navegador.");
+      notify("Detalle consultado en Sales.");
     });
 
     onSubmit("event-form", async (values) => {

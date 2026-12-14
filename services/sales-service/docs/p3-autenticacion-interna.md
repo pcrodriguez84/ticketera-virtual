@@ -1,5 +1,7 @@
 # P3 — Autenticación interna de Sales Service
 
+Esta guía documenta el incremento P3. En la entrega integrada, Sales también consume publicaciones mediante Inbox y expone el historial propio paginado por JWT; conserva la autoridad sobre inventario, reserva, pago simulado y emisión. Las propuestas de Assistant no reemplazan `POST /v1/reservations` ni `POST /v1/purchases`. Ver el [contrato vigente](../../../docs/api/sales-openapi.yaml) y el [runbook integrado](../../../integration/etapa-2/README.md).
+
 ## Alcance y decisiones
 
 Implementación local sobre `integration/etapa-1`, HEAD inicial `6675903`.

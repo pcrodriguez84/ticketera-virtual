@@ -99,9 +99,11 @@ class SqlAlchemyEventRepository(EventRepository):
             self.session.add(
                 OutboxMessageModel(**self._to_outbox_model_dict(outbox_message))
             )
+            # All fields are assigned here. Avoid a fallible refresh between the
+            # successful commit and notification of the catalog invalidator.
+            published = self._to_record(model)
             self.session.commit()
-            self.session.refresh(model)
-            return self._to_record(model)
+            return published
         except Exception:
             self.session.rollback()
             raise

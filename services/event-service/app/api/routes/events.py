@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import (
     AuthenticatedUser,
+    CatalogCacheDep,
+    CatalogMetricsDep,
     CorrelationIdDep,
     CurrentServiceDep,
     EventRepositoryDep,
@@ -65,15 +67,24 @@ def create_event(
 
 @router.get("/v1/events", response_model=EventList)
 def list_events(
+    request: Request,
     _: CorrelationIdDep,
     repo: EventRepositoryDep,
     actor: OptionalUserDep,
+    cache: CatalogCacheDep,
+    metrics: CatalogMetricsDep,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
     mine: bool = Query(default=False),
 ) -> EventList:
     return use_cases.list_events(
-        page=page, page_size=page_size, mine=mine, actor=actor, repo=repo
+        page=page,
+        page_size=page_size,
+        mine=mine,
+        actor=actor,
+        repo=repo,
+        cache=None if "authorization" in request.headers else cache,
+        metrics=metrics,
     )
 
 
@@ -115,7 +126,15 @@ def publish_event(
     actor: RequiredUserDep,
     repo: EventRepositoryDep,
     sales_readiness: SalesReadinessClientDep,
+    cache: CatalogCacheDep,
+    metrics: CatalogMetricsDep,
 ) -> Event:
     return use_cases.publish_event(
-        id, actor, repo, sales_readiness, correlation_id=correlation_id
+        id,
+        actor,
+        repo,
+        sales_readiness,
+        correlation_id=correlation_id,
+        cache=cache,
+        metrics=metrics,
     )

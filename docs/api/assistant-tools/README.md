@@ -16,4 +16,4 @@ python docs/api/assistant-tools/verify_contracts.py
 | B | Servir el `result` de `list_events` en los cuatro modos de `cache`; comprobar igualdad de datos y error de bearer incluso tras precalentamiento. Estos dos eventos no sustituyen el dataset del benchmark. |
 | C | Simular chat con `ChatOutput` y confirmación con `Receipt`. Un timeout tras el envío devuelve `504 RESULT_UNKNOWN`; la UI repite `POST .../{mismo actionId}/confirm` con `{ "confirmed": true }`. La clave de Sales nunca viene del navegador. |
 
-Para integrar, sustituir el doble, manteniendo las mismas llamadas y aserciones. Propiedad de puertos, caducidad y límites: [diseño](../../../openspec/changes/etapa-2-ia-cache/design.md). No hay endpoint HTTP para ejecutar herramientas por nombre.
+Para integrar, sustituir el doble, manteniendo las mismas llamadas y aserciones. Propiedad de puertos, caducidad y límites: [diseño](../../../openspec/changes/archive/2026-12-14-etapa-2-ia-cache/design.md). No hay endpoint HTTP para ejecutar herramientas por nombre.

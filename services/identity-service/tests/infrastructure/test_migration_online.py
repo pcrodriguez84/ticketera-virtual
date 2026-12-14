@@ -706,11 +706,13 @@ def test_declared_postgres17_acl_queries_cover_foreign_relations(
 
 
 def test_sequence_acl_call_is_guarded_against_non_sequence_oids():
-    sql = ' '.join(str(online._PRIVILEGES_SQL).split())
-    assert ("CASE WHEN c.relkind = 'S' THEN "
-            "pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE') "
-            "ELSE false END) AS foreign_sequence_write") in sql
-    assert 'foreign_sequence_write' in online._FORBIDDEN_PRIVILEGES
+    sql = " ".join(str(online._PRIVILEGES_SQL).split())
+    assert (
+        "CASE WHEN c.relkind = 'S' THEN "
+        "pg_catalog.has_sequence_privilege(c.oid, 'USAGE,UPDATE') "
+        "ELSE false END) AS foreign_sequence_write"
+    ) in sql
+    assert "foreign_sequence_write" in online._FORBIDDEN_PRIVILEGES
 
 
 @pytest.mark.parametrize(

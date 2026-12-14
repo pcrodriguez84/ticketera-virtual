@@ -371,9 +371,13 @@ def test_entrypoints_sanitize_failures(monkeypatch, capsys):
     assert secret not in captured.out + captured.err
 
 
-@pytest.mark.parametrize("privilege,expected", [
-    ("foreign_table_write", "acl_foreign_table_write"), ("synthetic-secret", "unknown")
-])
+@pytest.mark.parametrize(
+    "privilege,expected",
+    [
+        ("foreign_table_write", "acl_foreign_table_write"),
+        ("synthetic-secret", "unknown"),
+    ],
+)
 def test_setup_reports_only_guard_label(monkeypatch, capsys, privilege, expected):
     def fail():
         raise runtime.OnlineMigrationError("synthetic-secret", privilege=privilege)
