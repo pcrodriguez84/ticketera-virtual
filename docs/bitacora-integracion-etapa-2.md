@@ -285,3 +285,13 @@ Comandos principales: suites ordinarias `pytest -ra` por servicio, `npm test --p
 El run público `49194639488` corresponde a `3d31f06` y su job Event `151337611693` figura fallido; el run anterior `49006031356` presenta el mismo patrón. No hay artefactos publicados, `gh` no está instalado y los logs públicos responden 403/requieren autenticación. **No están disponibles los logs necesarios para atribuir una causa exacta.** El workflow no instala Redis y rechaza cualquier skip JUnit, mientras varias pruebas de caché lo requieren: es una hipótesis compatible, no un diagnóstico probado. La suite Event local pasó **195/195 sin skips** al proporcionar Redis aislado. Si los logs confirman skips por ausencia de Redis, la corrección mínima propuesta es instalar/iniciar `redis-server` en el job Event antes de pytest; no se modificó CI.
 
 Cierre: sin cambios funcionales, A10, estabilización de Gemini, Docker, commits, push, merge ni archive. Solo se documentaron esta regresión y sus límites.
+
+## Correcciones menores de cierre — CI y formato (14/12/2026)
+
+**CI Event, causa confirmada por el usuario mediante logs:** el run `49194639488`, job `151337611693`, terminó con **186 aprobadas y 9 omitidas**. Las nueve omisiones se debieron a la ausencia de `redis-server`; el workflow rechazó esas omisiones y finalizó con código 1. Esto sustituye la hipótesis registrada antes de obtener los logs. La regresión local con Redis aislado había aprobado **195/195 sin omisiones**.
+
+`.github/workflows/ci.yml` incorpora un paso condicionado exclusivamente a `event-service` que instala `redis-server` con `apt-get` antes de `Tests`. No se deshabilitó el control de omisiones ni se modificaron las pruebas: estas conservan sus instancias Redis aisladas mediante sockets Unix. **La validación remota queda pendiente de la siguiente ejecución de GitHub Actions**; no se declara corregido el job hasta obtener ese resultado.
+
+**Formato Identity:** se aplicó `ruff format` únicamente a `tests/infrastructure/test_compose_integration.py` y `tests/infrastructure/test_migration_online.py`, sin cambios de lógica funcional.
+
+**Validación local acotada:** `.github/workflows/ci.yml` pasó `yaml.safe_load`; Ruff `check` y `format --check` sobre los dos archivos Identity conformes (**2 files already formatted**); `git diff --check` conforme. No se repitió la regresión de 1677 pruebas, no se ejecutó Docker y no hubo cambios en Gemini, A10, commits, push, merge ni archive.
