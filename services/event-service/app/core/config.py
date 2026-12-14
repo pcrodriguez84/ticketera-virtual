@@ -20,6 +20,20 @@ class Settings(BaseSettings):
     )
     db_schema: str = "events"
 
+    catalog_cache_enabled: bool = Field(False, validation_alias="CATALOG_CACHE_ENABLED")
+    catalog_cache_ttl_seconds: int = Field(
+        30, gt=0, validation_alias="CATALOG_CACHE_TTL_SECONDS"
+    )
+    catalog_cache_host: str = Field(
+        "catalog-redis", min_length=1, validation_alias="CATALOG_CACHE_HOST"
+    )
+    catalog_cache_port: int = Field(
+        6379, ge=1, le=65535, validation_alias="CATALOG_CACHE_PORT"
+    )
+    catalog_cache_timeout_ms: int = Field(
+        100, gt=0, le=100, validation_alias="CATALOG_CACHE_TIMEOUT_MS"
+    )
+
     jwt_issuer: str = "ticketera-identity"
     jwt_user_audience: str = "ticketera-api"
     jwt_internal_audience: str = "ticketera-internal"

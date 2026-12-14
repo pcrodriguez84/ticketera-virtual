@@ -9,6 +9,7 @@ transacciones y registro público conforme a `docs/api/identity-openapi.yaml`:
   401 uniforme.
 - `GET /v1/users/me`: Bearer válido, perfil actualizado desde PostgreSQL.
 - `GET /.well-known/jwks.json`: claves exclusivamente públicas.
+- `POST /internal/v1/auth/service-token`: credencial interna de corta duración para Event y Sales; no es un endpoint público del proxy.
 - `GET /health`: 200 `{"status":"ok"}`. Es liveness, no readiness: no conecta a
   PostgreSQL, JWKS ni otros servicios.
 
@@ -19,8 +20,7 @@ El camino de integración descartable y la adaptación pendiente se describen en
 
 B6 prepara el Compose independiente, sus jobs y pruebas reales en
 `integration/compose.yaml`. Procedimiento completo en `docs/b6-integration.md`.
-La implementación se validó offline; PostgreSQL/E2E siguen pendientes de ejecución
-real. Las imágenes locales `postgres:17` y `python:3.12-slim` fueron verificadas
+El corte inicial de B6 fue offline. El [entorno integrado de Etapa I](../../integration/etapa-1/README.md) luego verificó registro, JWT/JWKS y permisos con PostgreSQL real en Ubuntu. No confundir ese recorrido ni las 931 pruebas ordinarias de CI con ejecutar los 19 casos reales del arnés B6. Las imágenes locales `postgres:17` y `python:3.12-slim` fueron verificadas
 por el usuario en Docker Desktop. El build instala `.[dev]` desde pyproject.toml
 (requiere conectividad a PyPI); no se necesita wheelhouse. El procedimiento
 PowerShell usa Docker nativo; Bash/WSL es opcional. No usar el Compose raíz.

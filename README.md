@@ -1,294 +1,296 @@
-# Ticketera Virtual
+# Ticketera Virtual · Grupo 3
 
-Trabajo práctico final de **Tópicos de Ingeniería de Software 2 — Universidad Nacional de La Plata (UNLP)**.
+**Universidad Nacional de La Plata — Tópicos de Ingeniería de Software II.** Trabajo práctico de Pablo César Rodríguez, Walter Figueroa y Mauro Mucci. **Docente responsable:** Dr. Luis Mariano Bibbo. **Año:** 2026.
 
-## 1. Presentación académica, integrantes y objetivos
+¿Cómo impedir que dos personas compren la última entrada y, al mismo tiempo, ayudarlas a encontrar un espectáculo sin inventar disponibilidad? La **Etapa I** resuelve la venta con tres servicios y transacciones locales. La **Etapa II** incorpora un cuarto servicio que recomienda y prepara propuestas conversacionales; la decisión de vender sigue en Sales. El proyecto permite evaluar contratos entre dominios, recuperación de fallos y uso de IA tanto en el producto como en su desarrollo.
 
-**Integrantes:** Walter Figueroa, Mauro Mucci y Pablo Rodriguez.
-
-¿Cómo vender las últimas entradas de un evento cuando dos clientes reservan al mismo tiempo, una petición se repite o una notificación llega tarde? Ticketera Virtual aborda ese problema separando tres decisiones: Identity determina **quién actúa**, Event **qué se puede publicar** y Sales **qué se puede vender**. El resultado se puede demostrar desde un navegador y contrastar con pruebas automatizadas.
-
-Los objetivos académicos son delimitar dominios y contratos, justificar cuándo usar comunicación síncrona o asíncrona y demostrar que los reintentos no duplican ventas. La referencia para evaluar esta entrega es la rama `integration/etapa-1`.
-
-## 2. Alcance y estado de las tres etapas
-
-| Etapa | Alcance | Estado de esta entrega |
+| Entrega | Resultado comprobado | Frontera de la evidencia |
 |---|---|---|
-| I · Núcleo transaccional | Identidad, catálogo, inventario, reservas, compra simulada, tickets y frontend funcional. | Implementada. Regresión por servicio y recorrido integrado verificados. El change OpenSpec sigue activo hasta completar la revisión grupal. |
-| II · Recomendaciones | Recomendaciones personalizadas y estrategias de caché; el frontend reserva un espacio para el futuro chatbot. | Fuera de la entrega. Ese espacio no proporciona un asistente funcional. |
-| III · Operación a mayor escala | Sala de espera o colas masivas, devoluciones, búsqueda avanzada y pruebas de estrés. | Fuera de la entrega. Las pruebas de concurrencia de Etapa I verifican invariantes, no capacidad bajo carga. |
+| I · núcleo | Publicación, reserva, compra simulada, replay y tickets con servicios reales en Ubuntu; demo en navegador. | No acredita pagos reales, operación masiva ni todos los fallos del broker. |
+| II · IA y rendimiento | Recomendaciones personalizadas sin LLM, chat con Gemini y confirmación humana, historial propio y caché del catálogo. **1677** pruebas locales aprobadas; **1462** en la matriz de CI. | Son alcances superpuestos. La reserva contextual se probó en Docker; falta solicitar **la compra** íntegramente en lenguaje natural en ese entorno. |
+| III · escala | Sala de espera, devoluciones y otras funciones de escala quedan como trabajo futuro. | No implementada; no consta una exención formal. |
 
-## 3. Funcionalidades implementadas en Etapa I
+### Guía de lectura
 
-| Actor | Qué puede hacer | Regla que protege la operación |
-|---|---|---|
-| Visitante | Consultar eventos publicados y disponibilidad; registrarse e iniciar sesión. | La disponibilidad es informativa. El registro público solo concede `CUSTOMER`. |
-| Organizador (`EVENT_OWNER`) | Crear y editar un borrador, configurar inventario y solicitar publicación. | La API comprueba rol y propiedad. Un evento sin inventario listo permanece en `DRAFT`. |
-| Cliente (`CUSTOMER`) | Reservar cupos por zona (`GENERAL`) o asientos específicos (`NUMBERED`), confirmar el pago simulado y consultar su compra por ID. | La identidad procede del JWT. Solo una reserva propia, vigente y retenida puede generar tickets. |
-| Administrador (`ADMIN`) | Intervenir en gestión de eventos y consultar compras conforme al contrato. | Los permisos dependen de la operación; el rol no permite comprar una reserva ajena. |
+[1. Arquitectura](#arquitectura) · [2. Tecnología](#tecnologia) · [3. Venta en Etapa I](#venta) · [4. IA, caché y persistencia en Etapa II](#asistente) · [5. Seguridad](#seguridad) · [6. SDD y equipo](#metodo) · [7. Experiencia con agentes](#experiencia) · [8. Entorno y CI](#entorno) · [9. Evidencia](#evidencia) · [10. Benchmark](#rendimiento) · [11. Ejecutar y demostrar](#demostracion) · [12. Conclusiones](#conclusiones) · [Fuentes](#fuentes)
 
-Una reserva nace en `HELD`. Si se aprueba el pago, pasa a `CONSUMED` y se emite un ticket con UUID por unidad o asiento. Si se rechaza, pasa a `CANCELLED` y se libera el inventario. Si vence, el worker de expiración efectúa `HELD → EXPIRED` y libera el stock una sola vez.
+<a id="arquitectura"></a>
+## 1. Arquitectura: qué se conserva y qué se incorpora
 
-## 4. Arquitectura y responsabilidades de los microservicios
+![Etapa I: web, tres dominios, datos y evento de publicación](docs/diagrams/etapa-i.svg)
 
-```mermaid
-flowchart LR
-    U[Navegador] --> W[Web / Nginx]
-    W --> I[Identity]
-    W --> E[Event]
-    W --> S[Sales]
-    E -->|JWT interno y JWKS| I
-    S -->|JWT interno y JWKS| I
-    E -->|Readiness del inventario| S
-    S -->|Estado actual del evento| E
-    E -.->|Outbox| Q[RabbitMQ]
-    Q -.->|event.published.v1| S
-```
+La división responde a **quién puede decidir**: Identity autentica, Event publica y Sales asigna las entradas. Para evitar una transacción distribuida, el inventario y la compra pertenecen al mismo dominio. REST permite preguntar por el estado vigente; RabbitMQ comunica un hecho ya persistido. Una notificación atrasada no debe autorizar una venta.
 
-Las flechas continuas representan HTTP; las discontinuas, la notificación asíncrona. El proxy da al navegador un único origen, pero las reglas de autorización y negocio siguen en cada API.
+![Arquitectura final de Etapa II: cuatro APIs, datos propios y proveedor opcional](docs/diagrams/etapa-ii.svg)
 
-| Servicio | Datos de los que es autoridad | Interfaz y responsabilidad |
-|---|---|---|
-| Identity | Usuarios, credenciales y roles (`identity`). | Registro, login y perfil; firma JWT y publica las claves públicas en `/.well-known/jwks.json`. Emite credenciales de corta duración para llamadas internas. |
-| Event | Metadatos, titular, estado y versión del evento (`events`). | Gestiona borradores y catálogo. Antes de publicar consulta a Sales si el inventario está listo; persiste la publicación y su mensaje juntos. |
-| Sales | Inventario, reservas, compras y tickets (`sales`). | Consulta el estado vigente en Event antes de reservar. Decide la asignación de entradas en su propia transacción y consume publicaciones para mantener una proyección local. |
+| Componente | Autoridad, datos y comunicaciones |
+|---|---|
+| Identity | Usuarios, roles y credenciales en `identity`. Emite JWT y publica claves públicas JWKS. Event y Sales también le solicitan credenciales internas de corta duración. |
+| Event | Metadatos, propietario, publicación y Outbox en `events`. Consulta a Sales antes de publicar. Sirve el catálogo; Redis acelera únicamente su listado público anónimo. |
+| Sales | Inventario general o numerado, reservas, compras, tickets, Inbox e idempotencia en `sales`. Consulta Event por REST; consume `event.published.v1` en segundo plano. |
+| Assistant | Índice vectorial y propuestas privadas en `assistant`. Usa APIs de Event y Sales, no sus tablas. Puede presentar fuentes o interpretar un pedido con Gemini. |
+| Web y Nginx | Navegador HTML/JS y proxy de un solo origen. Solo web publica un puerto del host en loopback. Los workers, las bases y los endpoints internos quedan fuera de la interfaz pública. |
 
-Compartir la instancia PostgreSQL simplifica la demostración. Cada servicio migra y opera su propio esquema con permisos independientes: los UUID cruzan fronteras; las consultas SQL, no. El pago simulado se resuelve dentro de Sales, por lo que no hace falta coordinar una transacción distribuida con un cuarto servicio.
+**Modelo de datos:** una instancia y una base PostgreSQL compartidas, con esquemas, propietarios y credenciales por dominio y roles de migración separados del runtime. Los dominios intercambian identificadores y mensajes, no joins sobre tablas ajenas. `pgvector` es una extensión de esa instancia; Redis es una caché descartable; RabbitMQ es un broker, no la autoridad del catálogo ni del stock.
 
-## 5. Stack tecnológico y justificación
+<a id="tecnologia"></a>
+## 2. Tecnologías y finalidad técnica
 
-| Tecnología | Uso en el proyecto | Por qué se emplea |
-|---|---|---|
-| Python 3.12, FastAPI y Pydantic | APIs y validación de solicitudes. | Un stack común permite revisar los mismos tipos, reglas HTTP y contratos en los tres dominios. |
-| OpenAPI y JSON Schema | Contratos REST v1 y mensaje `event.published.v1`. | Permiten desarrollar productor y consumidor por separado y comprobar la forma de los datos intercambiados. |
-| PostgreSQL 17, SQLAlchemy, psycopg y Alembic | Persistencia, acceso a datos y migraciones. | Las restricciones, los bloqueos y el commit local protegen el stock incluso con solicitudes concurrentes. |
-| RabbitMQ 4 y Pika | Publicación, enrutamiento, confirmación y consumo de mensajes. | Sales puede procesar una publicación después de que Event haya confirmado el cambio al organizador. |
-| HTTPX, JWT RS256 y JWKS | Llamadas internas con timeout; autenticación con firma asimétrica. | El receptor valida localmente con una clave pública. Solo Identity necesita la clave privada. |
-| HTML, CSS, JavaScript y Nginx | Cliente sin framework y proxy de las API. | El recorrido se demuestra en navegador sin compilación del cliente ni configuración de tres orígenes. |
-| Docker Compose, pytest, Ruff y GitHub Actions | Entorno efímero, regresión y análisis estático. | Separan la comprobación repetible por servicio de la comprobación del sistema con dependencias reales. |
+| Tecnología | Uso y motivo técnico |
+|---|---|
+| Python 3.12, FastAPI, Pydantic | Implementar APIs con validación tipada de solicitudes y respuestas, con un entorno común por servicio. |
+| PostgreSQL 17, psycopg, SQLAlchemy y Alembic | Transacciones, constraints, locks y migraciones independientes. El índice vectorial y los recibos de Assistant se acceden con psycopg. |
+| RabbitMQ 4 y Pika | Separar el commit de publicación de la disponibilidad inmediata del consumidor; entrega al menos una vez. |
+| Redis | Evitar releer páginas públicas calientes sin introducir una dependencia de caché para reservar. |
+| Sentence Transformers 5.1.2, MiniLM multilingüe y pgvector | Codificar texto en CPU y comparar vectores localmente. No hace falta entrenar un modelo ni mantener otra base de datos. |
+| Google Gemini por HTTP | Interpretar lenguaje natural o presentar fuentes recuperadas, con tiempo e información de entrada acotados. |
+| Nginx, HTML, CSS y JavaScript | Servir la aplicación y sus APIs desde un origen común, sin compilación de un framework de interfaz. |
+| Docker Engine, Compose v2 y Dev Containers | Aislar herramientas y dependencias; definir por separado el escritorio de desarrollo y los procesos de ejecución. |
+| Git, GitHub y GitHub Actions | Versionar contratos y cambios, revisar diferencias y repetir verificaciones en runners independientes. |
+| OpenAPI 3.1 y JSON Schema | Dar a productores y consumidores una referencia común para REST, mensajes y herramientas. |
+| OpenSpec y OpenCode | Versionar los escenarios, diseños y tareas de SDD; trabajar con agentes en incrementos verificables. |
+| pytest, Ruff, Node y jsdom | Probar negocio, API y adaptadores; revisar Python y ejercitar el DOM con transporte controlado antes de la demo. |
 
-## 6. Patrones arquitectónicos y de diseño implementados
+<a id="venta"></a>
+## 3. Etapa I · publicar, reservar y emitir sin duplicados
 
-| Patrón o técnica | Problema que resuelve | Aplicación concreta |
-|---|---|---|
-| Puertos y adaptadores | Acoplar las reglas de negocio al transporte o la base dificulta probar fallos. | En Event, los casos de uso dependen de interfaces; adaptadores resuelven persistencia, tokens y readiness por HTTP. |
-| Transactional Outbox | Podría confirmarse el evento y perderse el aviso si falla RabbitMQ. | Event registra `PUBLISHED` y el mensaje en un commit. Un worker publica y espera confirmación del broker. |
-| Inbox y consumidor idempotente | Un mensaje puede volver a entregarse o corresponder a una versión anterior. | Sales registra `messageId` y actualiza la proyección en una transacción. Un duplicado no repite efectos y una versión antigua no hace retroceder el estado. |
-| Clave de idempotencia | Tras perder una respuesta HTTP, el cliente no sabe si la operación se confirmó. | Sales relaciona operación, cliente, `Idempotency-Key` y huella del cuerpo con el resultado persistido. |
-| Actualización condicional y bloqueo por fila | Dos compradores podrían obtener el último cupo o el mismo asiento. | Sales descuenta `GENERAL` solo si alcanza el saldo; en `NUMBERED` bloquea los asientos. Compra y expiración compiten por una transición de `HELD`. |
-| Caché en memoria y *single-flight* | Varias peticiones podrían renovar simultáneamente el mismo token interno. | El proveedor del proceso comparte una única emisión en curso con los solicitantes concurrentes. El verificador mantiene aparte la caché de claves públicas. |
-| Middleware de correlación | Un error que cruza varias API es difícil de seguir. | Los servicios registran resultado y duración HTTP y propagan `X-Correlation-ID`, sin incluir tokens en los logs. |
-
-### Publicación: de la comprobación de inventario al Inbox
+El visitante puede consultar catálogo y disponibilidad. El registro público da solo `CUSTOMER`. Un organizador autenticado (`EVENT_OWNER`) crea un borrador, configura inventario y pide publicar; también hay operaciones de administración según contrato. Un cliente reserva cupos `GENERAL` o identifica asientos `NUMBERED`. **Consultar stock no lo retiene.**
 
 ```mermaid
 sequenceDiagram
     actor O as Organizador
-    participant E as Event API
-    participant S as Sales API
-    participant ED as PostgreSQL / events
-    participant W as Outbox worker
+    participant E as Event
+    participant S as Sales
     participant Q as RabbitMQ
-    participant C as Sales consumer
-    participant SD as PostgreSQL / sales
-    O->>E: Publicar borrador propio
-    E->>S: GET inventory-readiness con JWT interno
-    alt Inventario no preparado
-        S-->>E: ready=false
-        E-->>O: 409, sigue en DRAFT
-    else Inventario preparado
-        S-->>E: ready=true
-        E->>ED: Commit de PUBLISHED y Outbox
-        E-->>O: 200, publicación persistida
-        W->>ED: Leer mensaje pendiente
-        W->>Q: Publicar event.published.v1
-        Q-->>W: Confirmación
-        W->>ED: Marcar enviado
-        Q->>C: Entregar mensaje
-        C->>SD: Commit de Inbox y proyección si corresponde
-        C-->>Q: ACK después del commit
-    end
-```
-
-Si Sales no responde al consultar readiness, Event devuelve `503` sin publicar. Un `200` acredita persistencia en Event, no recepción inmediata en Sales. La entrega es **al menos una vez**; la proyección local no autoriza por sí sola una venta.
-
-### Venta: reserva y compra idempotente
-
-```mermaid
-sequenceDiagram
     actor U as Cliente
-    participant S as Sales API
-    participant D as PostgreSQL / sales
-    participant E as Event API
-    U->>S: POST /v1/reservations con clave R
-    S->>D: Consultar resultado de R para el cliente
-    alt Replay de reserva exitosa con igual cuerpo
-        S-->>U: 201 original, sin consultar Event
-    else Primera reserva
-        S->>E: Consultar estado actual por REST interno
-        E-->>S: PUBLISHED
-        S->>D: Retener stock, guardar HELD y resultado R en un commit
-        S-->>U: 201 con el ID de reserva
+    O->>E: Publicar borrador propio
+    E->>S: Consultar readiness (JWT interno)
+    alt Inventario no preparado
+        E-->>O: 409, sin publicación
+    else Listo
+        E->>E: Commit de PUBLISHED y Outbox
+        E-->>O: Publicación persistida
+        E-->>Q: Worker publica event.published.v1
+        Q-->>S: Entrega, posible duplicado
+        S->>S: Commit Inbox y proyección; después ACK
     end
-    U->>S: POST /v1/purchases con clave P
-    S->>D: Consultar resultado de P para el cliente
-    alt Resultado terminal ya registrado con igual cuerpo
-        S-->>U: Reproducir resultado sin repetir pago ni tickets
-    else Reserva propia vigente y pago simulado aprobado
-        S->>D: Commit de CONSUMED, compra, tickets y resultado P
-        S-->>U: 201 CONFIRMED
-    end
+    U->>S: Consultar disponibilidad; reservar con clave R
+    S->>E: Verificar evento vigente si no es replay
+    S->>S: Retener stock y persistir HELD + resultado R
+    U->>S: Comprar reserva propia con clave P
+    S->>S: Pago simulado y resultado terminal
+    S-->>U: Si aprueba, compra y tickets; replay devuelve el mismo resultado
 ```
 
-La consulta a Event ocurre **antes** de abrir la transacción de reserva; la comprobación de capacidad ocurre **dentro**. Una misma clave con distinto cuerpo da `409`. También se conservan resultados terminales de compra rechazada: repetir un rechazo no libera stock por segunda vez.
+| Riesgo | Patrón aplicado y consecuencia observable |
+|---|---|
+| Perder la notificación después de publicar | **Transactional Outbox:** Event guarda estado y mensaje en una transacción. El worker espera confirmación del broker; puede haber reentrega. **Inbox:** Sales deduplica por `messageId` y no hace retroceder la proyección por una versión antigua. No se garantiza *exactly once*. |
+| Sobreventa | Sales actualiza cupo condicionalmente o bloquea las filas de los asientos. La comprobación remota ocurre antes de abrir la transacción de stock. |
+| Respuesta perdida o doble clic | Una `Idempotency-Key` se liga a operación, cliente y huella del cuerpo. Repetir un resultado registrado no repite sus efectos; cambiar el cuerpo con la misma clave produce conflicto. |
+| Pago rechazado o reserva vencida | Si aprueba, `HELD → CONSUMED` y se emite un ticket por unidad. Si se rechaza, `CANCELLED` libera la selección; el worker de expiración hace `HELD → EXPIRED` una sola vez. No hay pasarela bancaria ni una Saga de pagos distribuida. |
+| Dependencias difíciles de probar | Casos de uso, puertos y adaptadores separan reglas, persistencia, mensajería y HTTP. Los dobles permiten cortar una respuesta justo después del commit; una prueba independiente comprueba el recorrido con infraestructura real. |
 
-### Confianza entre servicios: JWT, JWKS y renovación concurrente
+La integración reveló fallos que los mocks no podían detectar, entre ellos permisos en PG17 y la representación de la red nula de `prepare` en Docker. Se ajustó el inspector para aceptar solo las representaciones válidas sin debilitar la guarda. En la demo real se publicó *Fiesta de la Cerveza* con 100 cupos, se compraron dos y quedaron 98; el smoke comprobó deduplicación y replay. El recorrido gráfico fue `GENERAL`: las pruebas de asientos en el backend no certifican un mapa de butacas ni capacidad bajo carga.
+
+<a id="asistente"></a>
+## 4. Etapa II · descubrimiento, conversación y rendimiento
+
+| Bloque | Desarrollo e integración |
+|---|---|
+| A · Assistant | API, sincronización de catálogo público, encoder e índice, ranking y presentación opcional. Luego se integraron RAG, modos del proveedor y comprensión de intenciones. |
+| B · Event | Caché Redis del listado anónimo, invalidación y benchmark reproducible (sección 10). |
+| C · Sales, herramientas y web | Historial paginado del titular, siete herramientas tipadas, borradores y confirmaciones independientes, tarjetas y pestañas. Sustituye el índice local de compras conocido solo por el navegador de Etapa I. |
+
+### Buscar por significado no requiere generar texto
+
+![Recuperación, ranking personalizado y dos salidas con y sin Gemini](docs/diagrams/recuperacion.svg)
+
+Un **embedding** representa el significado aproximado de un texto por una lista de números. Un worker obtiene las páginas públicas de Event al arrancar y periódicamente (300 s por defecto). Construye texto con título, descripción, recinto, ciudad y fecha; `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, con revisión fijada y pesos precargados, produce **384 dimensiones** en CPU. Un hash permite reutilizar vectores sin recálculo. El barrido completo se publica de forma atómica: el fallo de una página no borra ausentes. El índice es eventualmente consistente.
+
+El **buscador semántico** compara el vector de la consulta con candidatos por similitud coseno en pgvector. El **recomendador personalizado** combina esa señal (peso base 0,50) con preferencias declaradas (0,25) y afinidad con los eventos de hasta 20 compras propias (0,25). Renormaliza sobre las señales presentes, desempata por identificador, verifica los candidatos en el detalle público y descarta los pasados o no verificables. Devuelve títulos, motivos y señales aun sin Gemini. En la demo, distintos historiales alteraron el orden; también se observó que una compra anterior podía pesar demasiado frente al interés explícito del turno.
+
+El **chat RAG** (*retrieval-augmented generation*) usa esas fuentes antes de generar: para una recomendación envía como máximo tres títulos públicos acotados y sus referencias, comprueba vocabulario y citas de la respuesta y forma las tarjetas en el servidor. Una cita inventada, timeout o cuota agotada da una plantilla con fuentes verificadas o un aviso de indisponibilidad. No se infieren precios ni stock de un embedding.
+
+### Pedir no equivale a confirmar
 
 ```mermaid
-sequenceDiagram
-    participant E as Event API
-    participant P as Proveedor de token de Event
-    participant I as Identity
-    participant S as Sales API
-    E->>P: Solicitar credencial para readiness
-    alt Token en memoria con más de 30 s de vigencia
-        P-->>E: Reutilizar token
-    else Renovación necesaria
-        Note over E,P: Un líder emite la solicitud. Los demás esperan el mismo resultado.
-        P->>I: POST /internal/v1/auth/service-token con credenciales de Event
-        I-->>P: JWT RS256 interno de corta duración
-        opt Se necesita la clave pública en Event
-            P->>I: GET /.well-known/jwks.json
-            I-->>P: Claves públicas identificadas por kid
-        end
-        P->>P: Verificar token emitido y guardarlo en memoria
-        P-->>E: Compartir el resultado de la renovación
-    end
-    E->>S: GET inventory-readiness con Bearer interno
-    opt Se necesita la clave pública en Sales
-        S->>I: GET /.well-known/jwks.json
-        I-->>S: JWKS para verificación local
-    end
-    S->>S: Validar firma, emisor, audiencia, vigencia, rol y sub permitido
-    S-->>E: Readiness si la autorización es válida
+flowchart TD
+    M[Mensaje de cliente autenticado] --> R{Ruta del turno}
+    R -->|Comando local| V[Registro cerrado]
+    R -->|Pedido natural| G[Gemini propone intención estructurada]
+    R -->|Consulta general| Q[Recuperar fuentes y presentar RAG]
+    G --> L[Validar forma y resolver en el servidor]
+    L -->|Ambigüedad| A[Pedir aclaración]
+    L -->|Selección verificada| V
+    G -->|Fallo| D[Modo degradado y comandos locales]
+    V --> C[Consulta o propuesta sin escritura en Sales]
+    C --> H[Persona revisa y confirma reserva]
+    H --> S[Sales decide y emite recibo de reserva]
+    S --> P[Propuesta distinta de compra]
+    P --> K[Segunda confirmación humana]
+    K --> T[Sales decide compra y emisión]
 ```
 
-Los JWT de usuario llevan audiencia `ticketera-api`; los de servicio, `ticketera-internal` y rol `SERVICE`. Para readiness, Sales solo admite `sub=event-service`; en sentido inverso Event exige `sub=sales-service`. La caché del token evita emisiones redundantes; la de JWKS evita descargar claves en cada consulta. Si no hay una credencial o clave válida y no se puede obtener, la operación dependiente falla sin mutar el negocio.
+El registro permite `list_events`, `get_event`, `get_availability`, `get_my_history`, `get_recommendations`, `prepare_reservation` y `prepare_purchase`. La web conserva en memoria el foco público de un evento para «ese evento» y lo limpia al cambiar de sesión. Un foco recibido se revalida, no autentica. El servidor contrasta cantidades con el mensaje, distingue coincidencia exacta normalizada de parcial única, consulta stock y pide aclaración si hay varias zonas o reservas propias elegibles. En zona numerada exige asientos. No adivina una butaca ni compra automáticamente la última reserva.
 
-## 7. Infraestructura Docker y seguridad
+Para interpretar intenciones, Gemini recibe una proyección acotada del turno, con referencias en lugar de texto libre privado. No recibe JWT, recibos ni historial. Hay **a lo sumo una llamada por turno**; los comandos existentes no necesitan proveedor. Solo una petición autenticada a la ruta de confirmación puede enviar el cuerpo y clave persistidos a Sales. Ante resultado desconocido se recupera **la misma** operación. La propuesta distingue «Compra simulada · precio no informado» de importe cero.
+
+### Caché descartable y persistencia del entorno
 
 ```mermaid
-flowchart TB
-    H[Host Docker / loopback 127.0.0.1:8081]
-    P[prepare / sin red]
-    subgraph F[Red frontend]
-        N[Nginx / web]
-    end
-    subgraph A[Red isolated / interna]
-        I[Identity API]
-        E[Event API]
-        S[Sales API]
-        D[(PostgreSQL 17)]
-        R[RabbitMQ 4]
-        O[Outbox worker]
-        C[Sales consumer]
-        X[Expiration worker]
-        I --> D
-        E --> D
-        S --> D
-        D --> O --> R --> C --> D
-        X --> D
-    end
-    H -->|Puerto publicado de web| N
-    N -->|Segunda interfaz en isolated| I
-    N --> E
-    N --> S
+flowchart LR
+    P[Listado público anónimo] --> C{Página y generación en Redis}
+    C -->|Hit| R[Responder página]
+    C -->|Miss| DB[(PostgreSQL events)]
+    C -->|Redis caído| DB
+    DB --> R
+    DB -->|Si Redis disponible| F[Guardar página con TTL 30 s]
+    W[Commit que cambia catálogo] --> I[Invalidar mediante nueva generación]
 ```
 
-Las cuatro imágenes construidas son Identity, Event, Sales y web. Los workers usan las imágenes de sus dominios con comandos distintos. Solo `web` pertenece a ambas redes y publica un puerto. PostgreSQL, RabbitMQ y las API carecen de puertos de host; Nginx bloquea las rutas internas. Los jobs inicializan dominios, migraciones, permisos y topología antes del flujo funcional.
+Una lectura concurrente no puede repoblar la generación nueva con resultados antiguos. `mine=true`, peticiones con sesión, detalle, fallos e inventario quedan fuera de esta caché. Durante una caída real de Redis se obtuvo desde PostgreSQL el mismo catálogo y se recuperaron los hits al restablecerlo.
 
-**Controles B6.** Antes de iniciar los jobs, el runner inspecciona los recursos del proyecto, redes, volúmenes y puertos. El auxiliar `prepare` está sin red; la clave de firma solo se monta en la API Identity durante la operación. Las credenciales son efímeras y el HTTP interno se habilita explícitamente para el entorno aislado de prueba. Esta integración no certifica TLS productivo.
+```mermaid
+flowchart LR
+    IMG[Imágenes de aplicación] --> APP[APIs y workers recreables]
+    APP --> PG[PostgreSQL] --> V[(Volumen pgdata)]
+    APP --> MQ[RabbitMQ] --> B[(Volumen del broker)]
+    IS[(identity_seed)] --> TMP[Material Identity en tmpfs al reanudar]
+    VA[Configuración privada del host] --> RUN[Configuración efímera de corrida]
+```
 
-## 8. Metodología: SDD, OpenSpec, OpenCode y Git
+El primer entorno integrado usaba `tmpfs`: tras un reinicio no bastaba conservar los objetos Docker para recuperar los datos. En el **modo persistente** los volúmenes locales sobreviven a recrear los contenedores de aplicación; Identity recupera su material desde el seed y Redis se puede descartar. Las compras sobrevivieron a redespliegues. Esto no equivale a un respaldo externo ni a haber verificado una recuperación completa tras reiniciar Ubuntu.
 
-1. **Especificar antes de implementar (SDD).** La propuesta fija el alcance; las especificaciones describen escenarios observables. Por ejemplo, «publicar sin inventario» se traduce en una respuesta `409` y un borrador sin modificar.
-2. **Acordar las interfaces.** Los OpenAPI y el esquema del mensaje permiten trabajar por dominio. Las ADR registran alternativas y consecuencias; el diseño y las tareas OpenSpec vinculan el contrato con la implementación y la evidencia.
-3. **Implementar por incrementos.** OpenCode asiste en tareas pequeñas y revisables. El equipo contrasta el diff con los requisitos y las pruebas; generar código o marcar una tarea no equivale a aprobación grupal.
-4. **Integrar y revisar.** El flujo previsto es `test` → `feature/*` → PR revisado, con Conventional Commits, Ruff y pytest. El cierre se revisa en `integration/etapa-1` para su PR hacia `test`. Se valida el change con `openspec validate etapa-1-core-ticketera --strict`; el archivo definitivo requiere los acuerdos pendientes.
+<a id="seguridad"></a>
+## 5. Seguridad: cada frontera tiene una comprobación distinta
 
-## 9. Instalación y ejecución
+| Frontera | Control |
+|---|---|
+| Usuario → API | Registro solo `CUSTOMER`; contraseñas con hash; JWT RS256 de usuario, audiencia `ticketera-api`. Cada servicio comprueba firma con JWKS, emisor, expiración, rol y propiedad. Ocultar botones no autoriza. |
+| Event ↔ Sales | Credenciales distintas para obtener de Identity JWT `ticketera-internal`, TTL corto y rol `SERVICE`. El receptor exige el `sub` permitido; caché de token y renovación compartida (*single-flight*) evitan emisiones concurrentes. HTTP local es una excepción del entorno aislado, no evidencia de TLS productivo. |
+| Datos y secretos | Mínimo privilegio para migradores y runtime; solo Identity firma. Claves, DSN y entorno de corrida fuera de Git. El proxy bloquea rutas internas; logs con correlación, estado y duración sin cuerpos privados. |
+| Compra y asistente | Sales filtra por sujeto **antes** de paginar el historial; el cliente no elige otra identidad. Borradores ligados al titular, revalidación al primer envío y clave idempotente durable. Generación y confirmación son capacidades separadas. |
 
-**Entorno verificado:** Ubuntu Server 24.04 con Git, Docker Engine local para contenedores Linux, Compose v2, Bash, Python 3, OpenSSL, `/dev/shm` y acceso a las imágenes y dependencias. Ejecutar en el **host Docker**. `compose.yaml` y el Dev Container sirven al desarrollo general; la demostración usa `compose.integration.yaml` mediante el runner.
+<a id="metodo"></a>
+## 6. SDD, contratos y organización del equipo
+
+```mermaid
+flowchart LR
+    E[Explorar] --> P[Propuesta] --> S[Escenarios y contratos] --> D[Diseño] --> T[Tareas]
+    T --> A[Implementación asistida en OpenCode] --> V[Validar contra escenarios] --> I[Integrar]
+    V -->|Discrepancia| S
+    I -.->|Tras revisión y aprobación| F[Archivar el change]
+```
+
+El valor de **Spec-Driven Development** fue dar a los integrantes un resultado observable antes de construir cada pieza. Por ejemplo, publicar sin inventario debía conservar `DRAFT`; se pudo probar con Sales simulado y luego reemplazar el doble por HTTP real. Una respuesta real de catálogo con `address: null` que los fixtures no representaban motivó corregir contrato, proyección y regresión (`851f51e`). La validación estructural de una spec por sí sola no habría detectado el problema.
+
+En I, las ramas de Identity (Walter), Event (Pablo) y Sales (Mauro) permitieron trabajar por dominio. Para II, con la base común `test` en `42bf450`, se delimitaron A/B/C por interfaces: A aporta ranking, B conserva el contrato público, C conecta historial, herramientas y UI. El plan contemplaba PR revisados por bloque. El historial efectivo muestra merges en `integration/etapa-2` (`45b4248`, `4db00b3`, `1940dba`); eso prueba integración, no la revisión formal individual hacia `test`. Los dos changes raíz siguen activos. El archivado formal es el último paso, no una operación ya ejecutada.
+
+<a id="experiencia"></a>
+## 7. Lo aprendido al desarrollar con agentes de IA
+
+En la primera entrega, los componentes avanzaron a ritmos diferentes. Aun con APIs implementadas, unir autenticación interna, publicación y venta requería que varios servicios y credenciales estuvieran disponibles al mismo tiempo. La continuidad del trabajo y el tiempo de integración afectaron el plazo previsto. El equipo identificó la necesidad de seguir **el recorrido entre servicios**, además del progreso individual. No hay una causa única atribuible a una herramienta o a una persona.
+
+En II, las cuotas de los planes gratuitos y la espera hasta su renovación interrumpieron sesiones de desarrollo. Con A y B esperando interfaces de C, el equipo acordó avanzar también desde otra rama para conservar una versión integrable antes de la entrega. `feature/assistant-tools-ui-c` llegó a `246978f` y se integró en `1940dba`; sobre esa base pudieron probarse A+B+C y después el chat RAG con Gemini. En paralelo, el responsable original continuó su aporte en `feature/assistant-tools-ui` (`3e77c87`), que permanece disponible.
+
+Las dos ramas descienden de `42bf450`. La comparación preliminar muestra diferencias en la separación de preparación y persistencia de acciones, la revisión de migración frente a una plantilla, el registro de herramientas, el historial en Sales y la organización del JavaScript. **Misma especificación no significa cambios intercambiables**: cambiar una migración o el almacenamiento de un recibo puede invalidar supuestos del frontend o del replay. Por acuerdo entre los integrantes involucrados se conservó la variante ya integrada: existían evidencias del recorrido y sustituirla requería otra integración. No es una calificación de la otra contribución ni una demostración de equivalencia. Variaron modelos, sesiones, contextos y decisiones humanas; no se aisló el efecto del modelo.
+
+Para otro proyecto proponemos hitos cortos de integración, un responsable de continuidad por interfaz y avisos ante bloqueo de cuota antes de duplicar trabajo. A los escenarios funcionales conviene agregar decisiones sobre migraciones, persistencia y dobles compartidos. Una línea futura sería comparar implementaciones desde la misma spec bajo condiciones controladas, midiendo cumplimiento, mantenibilidad, rendimiento, cobertura y costo de integración. **Ese experimento no se realizó.** [Análisis completo, ramas y evidencia técnica](DECISIONES-consolidado.md#bloque-c).
+
+<a id="entorno"></a>
+## 8. Desarrollo, publicación, CI y despliegue manual
+
+```mermaid
+flowchart TD
+    H[Ubuntu: /home/pablo/ticketera] ===|Bind mount: mismos archivos| DEV[Dev Container: /workspace · OpenCode y Git]
+    DEV -->|Commit y push autorizados| GH[GitHub]
+    GH -->|Push o PR| CI[Runner independiente por servicio]
+    CI --> DEPS[Python y dependencias; PG para Event y Sales; Redis para Event] --> CHECK[Ruff y pytest → resultado CI]
+    H -->|Operador ejecuta scripts| BUILD[Build de imágenes locales] --> RUN[Recrear contenedores] --> HEALTH[Check y demo en Ubuntu]
+```
+
+En el servidor utilizado, `/workspace` y `/home/pablo/ticketera` eran dos vistas del **mismo repositorio físico**. Una edición ya era visible en Ubuntu: no hacía falta `git pull` para traerla desde el Dev Container. El commit registra una versión; el push la publica. Ninguno actualiza los procesos en ejecución. Actions prepara otros entornos en GitHub para verificar el código. Construir imágenes, recrear contenedores y comprobarlos fue una acción manual en Ubuntu; no existe despliegue continuo desde CI.
+
+<a id="evidencia"></a>
+## 9. Resultados: qué se midió y con qué alcance
+
+![Evolución local y alcance remoto en pruebas aprobadas](docs/diagrams/resultados.svg)
+
+Los cortes locales **1224 → 1365 → 1440 → 1677** corresponden a alcances diferentes. Los primeros son sumas de suites individuales (889+114+221 y 928+149+288, documentadas en `c3e98b2`); 1440 corresponde al cierre de I (`180c2e7`); 1677 incorpora Assistant, web y configuración. Hubo también un corte intermedio de 1388 tras ampliar Event. La diferencia entre extremos es **453 casos, aproximadamente 37 % más**: no es una medición de cobertura de código.
+
+| Componente | Local final (`3d31f06`) | CI #26 (`532a945`) | Qué respalda la corrida local |
+|---|---:|---:|---|
+| Identity | 931 | 931 | Criptografía y TestClient; persistencia con dobles en la suite ordinaria, no B6 real. |
+| Event | 195 | 195 | PostgreSQL, migraciones y Redis reales; pares y broker controlados. |
+| Sales | 336 | 336 | PG, locks y concurrencia reales; pares controlados, pago simulado. |
+| Assistant | 150 | — | PG17/pgvector, MiniLM CPU y Sales por HTTP en C3; Gemini y otros orígenes controlados. |
+| Frontend | 10 | — | jsdom y `fetch` simulado. |
+| Configuración y persistencia | 55 | — | Inspecciones con fixtures; no arrancan contenedores. |
+| **Aprobadas** | **1677** | **1462** | **Cero fallos y cero omisiones** en ambos alcances. No sumar columnas. |
+
+La [CI #26, run 49202064219](https://github.com/pcrodriguez84/ticketera-virtual/actions/runs/49202064219) finalizó con éxito en **65 s** en `integration/etapa-2`. Los metadatos públicos identifican rama, commit y tres jobs verdes; los conteos remotos son los comunicados por el equipo. En el run anterior Event tuvo 186 aprobadas y 9 omitidas: faltaba `redis-server`. El workflow rechazó correctamente los skips. Se instaló Redis solo en ese job (las pruebas conservan sockets aislados) y se corrigió el formato de dos tests de Identity. El tiempo del workflow no es latencia de la aplicación.
+
+**Evidencia desplegada, distinta de CI.** En Ubuntu `bash integration/etapa-2/run.sh check` devolvió `PASS nginx, migration, health and Assistant route boundaries` con Gemini `gemini-3.1-flash-lite` y timeout de **8 s**, según la comprobación del equipo. Acredita arranque, migración, salud y fronteras de rutas, no una venta ni disponibilidad permanente del modelo. En otras verificaciones reales hubo disponibilidad por nombre, reserva contextual de dos entradas, compra por propuesta y confirmación humana, historial y persistencia entre redespliegues. Con `gemini-3.5-flash-lite` se observaron `timeout` y `provider_error`; con 3.1 una consulta funcionó y la siguiente reserva entró en modo degradado. **Ese último intento no cuenta como reserva exitosa.**
+
+Como medición exploratoria previa de RAG, el buscador tardó 1518 ms sin llamar al LLM y el chat 2536 ms con una llamada y tres citas verificadas; sin proveedor hubo tres fuentes y aviso de degradación. El historial cambió entre corridas: no es una comparación controlada ni el benchmark de Redis.
+
+<a id="rendimiento"></a>
+## 10. Rendimiento · ¿cuándo ayuda Redis?
+
+![p95 y throughput por modo en el benchmark B4](docs/diagrams/cache-b4.svg)
+
+Se aislaron las lecturas repetidas de catálogo: **3000 eventos, 150 páginas de 20, concurrencia 8, tres corridas de 150 solicitudes por modo**, TTL 30 s. En frío cada página se pide una vez tras vaciar el namespace de prueba; en caliente se precargan las mismas páginas. Conexiones y precarga no se cronometran. Entorno del experimento: Linux, 2 CPU, 5,79 GiB, PG 16.2 y Redis 6.2.14; no es el despliegue completo de demostración.
+
+| Modo (450 solicitudes cada uno) | p95 agrupado (ms) | Mediana de los tres p95 (ms) | Mediana de throughput (req/s) | HIT / MISS | Consultas al origen |
+|---|---:|---:|---:|---:|---:|
+| Deshabilitada | 260,19 | 175,45 | 66,39 | no aplica | 450 |
+| Fría | 250,51 | 266,90 | 50,58 | 0 / 450 | 450 |
+| Caliente | 65,17 | 49,17 | 227,02 | 450 / 0 | 0 |
+
+La hipótesis era reducir un 20 % la **mediana del p95** caliente frente al modo deshabilitado. El resultado fue `100 × (1 − 49,17 / 175,45) = 71,98 %`, sin errores en los tres modos. En frío el p95 mediano **empeoró** un 52,12 %: consultar y llenar la caché no evita el acceso al origen. El p95 de juntar 450 muestras es otro estadístico; no se usó para esa conclusión. Este ensayo local no predice la mezcla de tráfico ni la capacidad de producción. [Informe por corrida](docs/benchmarks/catalog-cache-b4.md) · [Muestras originales](docs/benchmarks/catalog-cache-b4.json).
+
+<a id="demostracion"></a>
+## 11. Reproducir y demostrar
+
+**Instalación nueva, host Ubuntu autorizado:** Git, Docker Engine con BuildKit, Compose v2, Bash, Python 3, OpenSSL, curl, red en la construcción y espacio para el encoder. Usar un puerto loopback libre. El runner crea configuración y secretos por corrida; no copiar `.env` ni imprimir el entorno. Desde una copia nueva:
 
 ```bash
-git clone --branch integration/etapa-1 https://github.com/pcrodriguez84/ticketera-virtual.git
+git clone --branch integration/etapa-2 https://github.com/pcrodriguez84/ticketera-virtual.git
 cd ticketera-virtual
-export WEB_PORT=8081
-bash integration/etapa-1/run.sh prepare
-bash integration/etapa-1/run.sh validate
-bash integration/etapa-1/run.sh up
-bash integration/etapa-1/run.sh smoke
+export WEB_PORT=8082
+bash integration/etapa-2/run.sh prepare
+bash integration/etapa-2/run.sh validate
+bash integration/etapa-2/run.sh build
+bash integration/etapa-2/run.sh up
+bash integration/etapa-2/run.sh check
+bash integration/etapa-2/run.sh demo
 ```
 
-Para reproducir el arranque final, la copia de trabajo debe incluir la corrección de `prepare` descrita en la sección 10. Usar un puerto libre. `prepare` registra el puerto y los secretos efímeros de la corrida; no es necesario copiar `.env`. `validate` comprueba el modelo Compose, `up` construye e inicializa los servicios y `smoke` recorre el sistema con datos de prueba.
+Avanzar solo tras el éxito de cada paso. `build` precarga el modelo; `up` inspecciona, aprovisiona y migra; `demo` publica o reutiliza el catálogo de 15 eventos. Abrir `http://127.0.0.1:8082/` (desde otra máquina: túnel `ssh -N -L 8082:127.0.0.1:8082 usuario@host-ubuntu`). Para reproducir **solo I** en una corrida separada: `WEB_PORT=8081`, `bash integration/etapa-1/run.sh` con `prepare`, `validate`, `up` y `smoke`, en ese orden. [Guía I](integration/etapa-1/README.md) · [Guía II](integration/etapa-2/README.md).
 
-Abrir `http://127.0.0.1:8081` en el host. Para acceso remoto se puede usar `ssh -N -L 8081:127.0.0.1:8081 usuario@host-ubuntu` y abrir la misma dirección en el navegador local. Para la demo del organizador, registrar primero su cuenta y ejecutar:
+1. Registrar un cliente. Para mostrar publicación, usar una cuenta de prueba separada con rol de organizador (acción `organizer` del runbook); configurar inventario y publicar. No otorgar roles desde el registro público.
+2. En **Buscador semántico**, pedir música o deporte y variar las preferencias; observar motivos y señales. El catálogo recién publicado puede esperar al siguiente barrido. El historial vacío no es un fallo.
+3. Para Gemini en la corrida activa autorizada de 8082, seguir `a8-build` y `a8-enable` del runner II: la clave se introduce sin eco y se monta solo en Assistant. `ASSISTANT_LLM_MODEL` y `ASSISTANT_LLM_TIMEOUT_SECONDS` son configurables desde Compose. Con `a8-disable` se puede mostrar el fallback sin proveedor.
+4. En **Chatbot IA**, preguntar «¿Hay entradas para Rock bajo las estrellas?» y «Quiero reservar dos entradas para ese evento». Si hay varias zonas, precisar la selección. Revisar la tarjeta; descartar no retiene stock. Solo con stock de prueba autorizado, confirmar la reserva, pedir propuesta de compra y confirmar por separado. **Mis entradas** muestra las compras del titular; iniciar otra sesión no debe mostrar las ajenas. El comando estructurado sigue siendo una alternativa si falla Gemini.
 
-```bash
-export ETAPA_G_OWNER_EMAIL='email-registrado@example.com'
-bash integration/etapa-1/run.sh organizer
-unset ETAPA_G_OWNER_EMAIL
-```
+**Datos que deben sobrevivir.** El arranque nuevo anterior es el flujo efímero. Para una corrida persistente nueva se requiere una base de imágenes locales reutilizables y `ETAPA2_REUSE_RUN_ID`: seguir `prepare`, `persist-images`, `up` y `persist-check` de la [guía de persistencia](integration/etapa-2/README.md#persistencia-entre-reinicios-del-host-a82). Para una **corrida persistente existente**, no repetir `prepare`, migraciones ni `demo`: detener con `persist-stop` y reanudar con `persist-resume` del runner II; tras reinicio indicar `ETAPA2_RUN_ID` y reingresar la clave Gemini si se perdió el tmpfs. **No usar `down` para conservar datos.**
 
-Cerrar sesión y volver a entrar para obtener el nuevo rol en el JWT. Consultar diagnósticos con `bash integration/etapa-1/run.sh logs`. **Limpieza destructiva:** `bash integration/etapa-1/run.sh down` elimina los contenedores, redes, volúmenes, datos y configuración efímera de esa corrida; conservar antes las evidencias necesarias.
+<a id="conclusiones"></a>
+## 12. Conclusiones, límites y continuidad
 
-## 10. Pruebas automatizadas, CI y evidencias E2E
+Las fronteras más importantes fueron verificables: una publicación duplicada no duplica stock, una compra repetida no duplica tickets y una sugerencia del modelo no da permiso para vender. Los contratos permitieron paralelismo; los ensayos con infraestructura real detectaron incompatibilidades de entorno y de campos nulos que la simulación no había revelado. La recuperación de la configuración y la persistencia de datos resultaron problemas distintos: arreglar uno no reconstruye el otro.
 
-**Regresión por servicio.** En `integration/etapa-1`, [GitHub Actions · corrida 48453368109](https://github.com/pcrodriguez84/ticketera-virtual/actions/runs/48453368109) validó el commit **`180c2e7` en 45 segundos**. El workflow ejecuta una matriz con Ruff y pytest; Event y Sales disponen de PostgreSQL 17 para las pruebas que necesitan persistencia real.
+Quedan abiertos la ratificación formal entre productores y consumidores y los PR por bloque de II, la caída independiente de Sales en el entorno integrado, la prueba específica de DLQ real, la reproducción por compañeros y TLS fuera de la demo. La validación de salud final no sustituye esos escenarios. La compra **solicitada** enteramente por lenguaje natural es parcial aunque la compra estructurada con confirmación esté demostrada. Ningún porcentaje de casillas representa por sí solo la calidad del sistema.
 
-| Servicio | Aprobadas | Ruff |
-|---|---:|---|
-| Identity Service | 931 | Aprobado |
-| Event Service | 175 | Aprobado |
-| Sales Service | 334 | Aprobado |
-| **Total** | **1440** | **3 de 3** |
+Como trabajo futuro: estabilizar el proveedor externo; explorar **A10** como trazabilidad visual del procesamiento del chat; ampliar CI a Assistant, frontend y configuración; evaluar despliegue automatizado con controles de datos; abordar los requisitos de III y comparar modelos bajo condiciones equivalentes. Ninguno de estos puntos se contabiliza como entregado.
 
-**0 fallidas, 0 omitidas.** La duración corresponde al workflow, no a una medición de rendimiento de la ticketera.
+<a id="fuentes"></a>
+## Documentación para profundizar y verificar
 
-**Integración con Docker Compose en Ubuntu.** Última corrida: `etapa1-daab106afa199e837edc82cd44a8c314`. Compra validada: `fc888bb3-ed43-434c-acb8-088338e12de7`.
-
-| Verificación | Evidencia del recorrido integrado |
+| Pregunta | Fuentes versionadas |
 |---|---|
-| Arranque y aislamiento | Cuatro imágenes construidas, guardas B6, web solo en `127.0.0.1:8081`, PostgreSQL y RabbitMQ operativos, migraciones y permisos por dominio. |
-| Identidad y publicación | Registro de clientes, autorización del organizador, JWT/JWKS reales; readiness antes y después de crear inventario y publicación exitosa. |
-| Mensajería | Outbox enrutado a RabbitMQ; procesamiento, persistencia y deduplicación de `event.published.v1` en Sales. |
-| Venta | Reserva, pago simulado, replay de compra sin nuevos efectos y persistencia de dos tickets. |
-
-**Por qué no se atribuye el arranque limpio a CI.** Después de `180c2e7`, el inspector rechazó `prepare` porque esperaba un mapa de redes vacío. Docker también puede representar `network_mode: none` con la única clave `none`. El inspector corregido acepta las dos representaciones solo para ese auxiliar: B6 sigue exigiendo modo `none` y cualquier red adicional provoca rechazo. La evidencia de esta corrección es la corrida integrada posterior, no el workflow del commit anterior.
-
-## 11. Frontend funcional
-
-La página servida por Nginx usa `/api/identity`, `/api/event` y `/api/sales`. Conserva el JWT de la sesión en `sessionStorage` y lo elimina al salir. La interfaz muestra la gestión según el rol; ocultar un control no concede ni revoca permisos en la API.
-
-**Demostración manual del 09/12/2026:** desde un navegador Windows conectado por túnel SSH al host Ubuntu, el organizador creó *Fiesta de la Cerveza*, configuró 100 entradas `GENERAL` y publicó el evento. Un comprador lo encontró en el catálogo, reservó dos unidades y obtuvo una compra `CONFIRMED` con dos UUID de ticket distintos. La disponibilidad final fue **98/100** y los tickets quedaron visibles en **Mis entradas**.
-
-Sales ofrece consulta por ID, no listado de compras. Por ello el frontend guarda en `localStorage` los IDs conocidos por usuario y recupera el detalle desde la API. Ese historial no se comparte entre navegadores. La demostración manual complementa el smoke y la regresión: verifica lo que ve el usuario.
-
-## 12. Limitaciones y próximas etapas
-
-- **Alcance funcional:** el pago es simulado. `NUMBERED` tiene soporte y pruebas de backend, pero el recorrido gráfico validado es `GENERAL`. No se demostró administración completa desde el navegador.
-- **Recuperación:** el smoke no inyectó una caída entre commit y ACK ni ejercitó la cola de mensajes fallidos (DLQ) con un fallo real. Hay pruebas focalizadas; el contador de reintentos es volátil y el reprocesamiento desde DLQ es manual.
-- **Reproducción:** Windows fue cliente del túnel, no host Docker validado. Faltan comprobaciones en equipos de compañeros, Windows/WSL 2 y macOS.
-- **Próximo hito:** revisar contratos y ADR en grupo, acordar el alcance administrativo y el tratamiento de la DLQ, archivar el change cuando corresponda e integrar por PR. Recomendaciones y operación masiva se especificarán en sus propias etapas.
-
-## 13. Índice de documentación técnica
-
-| Para profundizar en… | Fuente |
-|---|---|
-| Alternativas, decisiones y límites | [Registro de decisiones arquitectónicas](DECISIONES-consolidado.md) |
-| Requisitos y trazabilidad SDD | [Propuesta](openspec/changes/etapa-1-core-ticketera/proposal.md) · [Especificaciones](openspec/changes/etapa-1-core-ticketera/specs/) · [Diseño](openspec/changes/etapa-1-core-ticketera/design.md) · [Tareas](openspec/changes/etapa-1-core-ticketera/tasks.md) |
-| Operaciones, permisos y errores | [Reglas contractuales](docs/contracts-etapa-1.md) · OpenAPI: [Identity](docs/api/identity-openapi.yaml), [Event](docs/api/events-openapi.yaml), [Sales](docs/api/sales-openapi.yaml) |
-| Mensaje de publicación | [JSON Schema de `event.published.v1`](docs/events/event.published.v1.schema.json) |
-| Despliegue, demostración y diagnóstico | [Runbook](integration/etapa-1/README.md) · [Compose integrado](compose.integration.yaml) · [Inspector de aislamiento](integration/etapa-1/inspect_run.py) |
-| Evidencias académicas y evolución | [Matriz de cumplimiento](docs/cumplimiento-etapa-1.md) · [Bitácora documental](docs/bitacora-documentacion.md) |
-| Revisión e integración continua | [Guía de contribución](CONTRIBUTE.md) · [Workflow de CI](.github/workflows/ci.yml) |
+| ¿Por qué estas decisiones y cómo se trabajó? | [ADR y coordinación](DECISIONES-consolidado.md) · [Contribuir](CONTRIBUTE.md) · [Inventario documental](docs/bitacora-documentacion.md#inventario) |
+| ¿Qué se especificó y qué queda abierto? | [Change I](openspec/changes/archive/2026-12-14-etapa-1-core-ticketera/) · [Tareas I](openspec/changes/archive/2026-12-14-etapa-1-core-ticketera/tasks.md) · [Change II](openspec/changes/archive/2026-12-14-etapa-2-ia-cache/) · [Tareas II](openspec/changes/archive/2026-12-14-etapa-2-ia-cache/tasks.md) |
+| ¿Qué interfaces unen los dominios? | [Reglas internas](docs/contracts-etapa-1.md) · [Identity](docs/api/identity-openapi.yaml), [Event](docs/api/events-openapi.yaml), [Sales](docs/api/sales-openapi.yaml), [Assistant](docs/api/assistant-openapi.yaml) · [Herramientas y fixtures](docs/api/assistant-tools/README.md) · [Evento AMQP](docs/events/event.published.v1.schema.json) |
+| ¿Cómo operar y reproducir? | [Identity](services/identity-service/README.md) · [Integración de Event](services/event-service/integration/README.md) · [Sales e identidad interna](services/sales-service/docs/p3-autenticacion-interna.md) · [Assistant](services/assistant-service/README.md) · [Runbook I](integration/etapa-1/README.md) · [Runbook II](integration/etapa-2/README.md) |
+| ¿Qué evidencia respalda los resultados? | [Matriz de I](docs/cumplimiento-etapa-1.md) · [Integración y regresión II](docs/bitacora-integracion-etapa-2.md) · Bitácoras [A](docs/bitacora-bloque-a.md), [B](docs/bitacora-bloque-b.md), [C](docs/bitacora-bloque-c.md) · [Benchmark B4](docs/benchmarks/catalog-cache-b4.md) · [Workflow](.github/workflows/ci.yml) · [Figuras SVG editables](docs/diagrams/) |

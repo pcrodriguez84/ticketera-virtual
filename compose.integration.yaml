@@ -53,7 +53,7 @@ services:
   rabbitmq:
     image: rabbitmq:4-management
     networks: [isolated]
-    tmpfs: [/var/lib/rabbitmq]
+    tmpfs: ["${RABBITMQ_TMPFS:-/var/lib/rabbitmq}"]
     environment:
       RABBITMQ_DEFAULT_USER: outbox
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?}

@@ -47,7 +47,7 @@ services:
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
       PGDATA: /var/lib/postgresql/data
     tmpfs:
-      - /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=256m,mode=0700
+      - ${IDENTITY_B6_PGDATA_TMPFS:-/var/lib/postgresql/data}:rw,nosuid,nodev,noexec,size=256m,mode=0700
     volumes:
       - admin:/run/identity-admin:ro
     command:

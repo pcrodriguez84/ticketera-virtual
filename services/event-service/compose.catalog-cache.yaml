@@ -1,0 +1,20 @@
+# Optional overlay for docker-compose.integration.yml; no dependency on readiness.
+services:
+  event-service-api:
+    environment:
+      CATALOG_CACHE_ENABLED: ${CATALOG_CACHE_ENABLED:-true}
+      CATALOG_CACHE_HOST: catalog-redis
+      CATALOG_CACHE_PORT: '6379'
+      CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-30}
+      CATALOG_CACHE_TIMEOUT_MS: ${CATALOG_CACHE_TIMEOUT_MS:-100}
+    networks:
+      - catalog_cache
+  catalog-redis:
+    image: redis:7.4-alpine
+    command: [redis-server, --save, '', --appendonly, 'no']
+    tmpfs: [/data]
+    networks: [catalog_cache]
+
+networks:
+  catalog_cache:
+    internal: true

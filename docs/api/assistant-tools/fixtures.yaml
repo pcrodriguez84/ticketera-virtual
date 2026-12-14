@@ -1,0 +1,121 @@
+# Datos sintéticos; reloj de la demo: 2026-12-14T12:00:00Z. Los alias YAML
+# reproducen el mismo recurso en varios intercambios sin copiarlo a mano.
+tools:
+- call: {name: list_events, args: {page: 1, pageSize: 20}}
+  result:
+    page: 1
+    pageSize: 20
+    total: 2
+    items:
+    - &jazz
+      id: &j 10000000-0000-4000-8000-000000000001
+      ownerId: 20000000-0000-4000-8000-000000000001
+      title: Noche de jazz
+      startsAt: '2026-12-19T20:00:00Z'
+      endsAt: '2026-12-19T22:00:00Z'
+      venue: {name: Teatro Centro, city: Córdoba}
+      status: PUBLISHED
+      version: 2
+      createdAt: '2026-12-01T09:00:00Z'
+      updatedAt: '2026-12-02T09:00:00Z'
+    - &circo
+      <<: *jazz
+      id: &c 10000000-0000-4000-8000-000000000002
+      title: Circo y acrobacias
+- call: {name: get_event, args: {eventId: *j}}
+  result: *jazz
+- call: {name: get_availability, args: {eventId: *j}}
+  result: {eventId: *j, zones: [{code: PISTA, kind: GENERAL, capacity: 100, available: 4}]}
+- call: {name: get_my_history, args: {limit: 20}}
+  result: &history
+    items:
+    - &purchase
+      id: 30000000-0000-4000-8000-000000000001
+      reservationId: &r 40000000-0000-4000-8000-000000000001
+      customerId: &u 50000000-0000-4000-8000-000000000001
+      status: CONFIRMED
+      createdAt: '2026-12-14T12:04:00Z'
+      tickets: [{id: 60000000-0000-4000-8000-000000000001, eventId: *j, zoneCode: PISTA}]
+    nextCursor: null
+- call: {name: get_recommendations, args: &query {query: 'Quiero salir el sábado', preferences: [jazz], limit: 2}}
+  result: &recs
+    items: [{eventId: *j, title: Noche de jazz, reason: Coincide con tu interés en jazz y tu historial musical.}]
+    signals: [query, preferences, history]
+    correlationId: demo-14
+    warnings: []
+- call: {name: prepare_reservation, args: {eventId: *j, selections: &selection [{zoneCode: PISTA, quantity: 1}]}}
+  result: &draft
+    actionId: &a 70000000-0000-4000-8000-000000000001
+    operation: reserve
+    eventId: *j
+    title: Noche de jazz
+    selections: *selection
+    expiresAt: '2026-12-14T12:05:00Z'
+    notice: Compra simulada · precio no informado
+- call: {name: prepare_purchase, args: {reservationId: *r}}
+  result: &buy
+    <<: *draft
+    actionId: &b 70000000-0000-4000-8000-000000000002
+    operation: purchase
+    reservationId: *r
+    expiresAt: '2026-12-14T12:07:00Z'
+
+# schema relativo a docs/api/. Reutilizables como cuerpos HTTP exactos.
+bodies:
+- schema: assistant-openapi.yaml#/components/schemas/ChatInput
+  value: {message: 'Reservame una entrada en pista', context: []}
+- schema: assistant-openapi.yaml#/components/schemas/ChatOutput
+  value: {message: Revisá tu selección antes de confirmar., cards: [{type: action, data: *draft}], warnings: [], correlationId: demo-14}
+- schema: assistant-openapi.yaml#/components/schemas/ChatOutput
+  value: {message: El generador no respondió. Estas son las coincidencias verificadas., cards: [{type: recommendations, data: *recs}], warnings: [LLM_UNAVAILABLE], correlationId: demo-14}
+- schema: assistant-openapi.yaml#/components/schemas/Confirmation
+  value: {confirmed: true}
+- schema: assistant-openapi.yaml#/components/schemas/Receipt
+  value: {id: *r, eventId: *j, customerId: *u, status: HELD, expiresAt: '2026-12-14T12:12:00Z', selections: *selection}
+- schema: assistant-openapi.yaml#/components/schemas/Receipt
+  value: *purchase
+- schema: sales-openapi.yaml#/components/schemas/PurchasePage
+  value: {items: [], nextCursor: null}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 401
+  value: {code: UNAUTHORIZED, message: Token inválido., correlationId: demo-14}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 403
+  value: {code: FORBIDDEN, message: Rol no autorizado., correlationId: demo-14}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 409
+  value: {code: CONDITIONS_CHANGED, message: Prepará una nueva selección., correlationId: demo-14}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 410
+  value: {code: ACTION_EXPIRED, message: Propuesta vencida., correlationId: demo-14}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 503
+  value: {code: SALES_UNAVAILABLE, message: No se pudo consultar Sales., correlationId: demo-14}
+- schema: sales-openapi.yaml#/components/schemas/ErrorResponse
+  status: 504
+  value: {code: RESULT_UNKNOWN, message: Repetí la confirmación de la misma acción., correlationId: demo-14}
+
+invalidCalls:
+- {name: confirmAction, args: {actionId: *b}}
+- {name: get_my_history, args: {customerId: *u}}
+- {name: prepare_reservation, args: {eventId: *j, selections: [{zoneCode: PISTA, quantity: 1, seatCodes: [A1]}]}}
+invalidBodies:
+- schema: assistant-openapi.yaml#/components/schemas/Confirmation
+  value: {confirmed: true, reservationId: *r}
+- schema: assistant-openapi.yaml#/components/schemas/Confirmation
+  value: {confirmed: false}
+
+# Oráculos funcionales: mismo catálogo y consulta, variar una señal a la vez.
+ranking:
+  query: Quiero salir el sábado
+  cases:
+  - {historyEventIds: [*j], preferences: [], expectedFirst: *j}
+  - {historyEventIds: [*c], preferences: [], expectedFirst: *c}
+  - {historyEventIds: [], preferences: [jazz], expectedFirst: *j}
+  - {historyEventIds: [], preferences: [acrobacias], expectedFirst: *c}
+cache:
+  target: /v1/events?page=1&pageSize=20
+  modes: [disabled, cold, warm, redis-timeout]
+  expectedStatus: 200
+  expectedBodyFromTool: list_events
+  invalidBearerStatus: 401
