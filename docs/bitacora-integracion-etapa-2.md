@@ -247,3 +247,41 @@ La web envía solo el foco del último resultado inequívoco, ignora respuestas 
 **Proveedor externo:** `gemini-3.5-flash-lite` presentó fallas intermitentes registradas como `timeout` y `provider_error`. Se cambió la configuración a `gemini-3.1-flash-lite`, manteniendo `ASSISTANT_LLM_TIMEOUT_SECONDS=8`. Con el nuevo modelo, una consulta de disponibilidad fue exitosa y la solicitud de reserva siguiente activó el modo degradado. El fallback ante indisponibilidad del proveedor funcionó: el sistema informó la degradación y conservó las alternativas locales, sin confirmar operaciones automáticamente. La estabilización del proveedor queda diferida como mejora posterior al cierre de la entrega.
 
 **Estado A9.4: parcialmente validada.** Queda pendiente de validación real una compra cuya solicitud se realice íntegramente en lenguaje natural; no se cuenta como exitosa la reserva que activó el modo degradado ni se confunde con la compra ya confirmada mediante su propuesta. También queda pendiente la regresión final de la etapa. La tarea 5.4 permanece sin marcar y OpenSpec conserva **20/23**. No se inicia A10 ni se archiva el change. Esta actualización es exclusivamente documental, sin pruebas de regresión completas ni cambios funcionales.
+
+## Regresión final de Etapa II — `3d31f06` (14/12/2026)
+
+Se ejecutó una sola regresión por componente sobre el commit de entrega. Event y Sales compartieron un clúster PostgreSQL 17 privado por socket Unix, con bases aleatorias creadas, migradas y eliminadas por sus fixtures; Assistant usó clústeres PG17/pgvector temporales y un DSN administrador exclusivo de C3. Redis 7.0.15 se instaló solo en un directorio aislado de pruebas. No se cargó `run.env`, no se accedió al entorno persistente de demostración ni a sus datos, y todos los recursos temporales se detuvieron y eliminaron.
+
+| Componente | Ejecutadas | Aprobadas | Fallidas | Omitidas | Tiempo | Recursos reales y dobles |
+|---|---:|---:|---:|---:|---:|---|
+| Identity Service | 931 | 931 | 0 | 0 | 99,15 s | PBKDF2, RSA/JWT y API `TestClient`; repositorios/UoW simulados, sin PostgreSQL ni harness B6. |
+| Event Service | 195 | 195 | 0 | 0 | 49,53 s | PostgreSQL/Alembic y Redis reales, constraints, Outbox, TTL/caída; Identity, Sales y RabbitMQ controlados. |
+| Sales Service | 336 | 336 | 0 | 0 | 65,99 s | PostgreSQL/Alembic y JWT reales, idempotencia y concurrencia; Event/Identity/RabbitMQ controlados y pago simulado. |
+| Assistant Service | 150 | 150 | 0 | 0 | 196,42 s | PG17/pgvector, MiniLM CPU offline, migraciones/grants y Sales HTTP real en C3; Gemini y otros orígenes controlados. |
+| Frontend | 10 | 10 | 0 | 0 | 6,40 s | jsdom con `fetch` simulado; no hubo navegador gráfico ni servicios desplegados. |
+| Configuración/persistencia A8 | 55 | 55 | 0 | 0 | 0,51 s | Pruebas puras de Compose, montajes, redes, loopback y recuperación; no ejecutan Docker. |
+| **Total** | **1677** | **1677** | **0** | **0** | — | Las cinco suites funcionales suman **1622**; configuración A8 añade **55**. |
+
+Comandos principales: suites ordinarias `pytest -ra` por servicio, `npm test --prefix services/web/tests` y `pytest -q -ra integration/etapa-2/test_a8_persist.py integration/etapa-2/test_a8_recovery.py`. Los JUnit de las cuatro suites Python confirmaron cero fallos/errores/skips. No se usó xdist ni se repitieron suites para ajustar resultados.
+
+### Calidad, contratos y configuración
+
+- Ruff `check .`: conforme en los cuatro servicios Python. `format --check`: Event (87), Sales (108) y Assistant (62) archivos conformes; Identity tiene **dos archivos de tests con diferencias de formato**, `tests/infrastructure/test_compose_integration.py` y `tests/infrastructure/test_migration_online.py`. Ruff no señaló errores de lint. Corrección mínima propuesta, no aplicada durante el congelamiento: `ruff format` solo sobre esos dos archivos.
+- `node --check services/web/assistant.js`: conforme.
+- `openapi_spec_validator` sobre Identity, Event, Sales y Assistant: los cuatro documentos OK. `docs/api/assistant-tools/verify_contracts.py`: **7 intercambios, 13 cuerpos y 5 negativos** conformes.
+- Los cinco archivos Compose raíz pasaron `yaml.safe_load`; los scripts de integración pasaron `bash -n` y todo el Python de `integration` pasó análisis AST. Las 55 pruebas A8 verificaron volúmenes, redes, publicación loopback, montajes y reanudación. Las 150 de Assistant incluyeron denegación real de lectura sobre esquemas ajenos y de `TEMP`, DDL, borrado y mutación de cuerpo/clave por runtime.
+- **Límite:** no hay CLI Docker/Compose ni Nginx en este entorno. No se pudo ejecutar `docker compose config`, renderizar el modelo actual ni repetir arranque/`nginx -t`; YAML/AST no sustituyen esas pruebas. El arranque 18/18, proxy, recorridos reales y persistencia se conservan como evidencia previa del host, no como una nueva ejecución local.
+
+### I-01 e I-03
+
+**I-01 permanece abierta.** Hay integración implementada, contratos estáticos, pruebas de grants/aislamiento y evidencia real previa de arranque y recorridos. Falta la revisión formal de productores/consumidores sobre Compose, Nginx, variables, grants y contratos compartidos; en esta sesión tampoco se revalidó el modelo Compose o arranque actual. No se marca.
+
+**I-03 permanece abierta.** La regresión local actual queda verde; la caída de Redis tiene evidencia real y los fallos LLM/fallback están documentados y cubiertos localmente. Sigue faltando una prueba desplegada que aísle Sales independientemente, además de la revisión de PR de cada bloque hacia `test`. No se marca.
+
+**A9.4 continúa parcialmente validada y sin marcar.** La regresión final local ya queda acreditada por esta corrida, pero la compra solicitada íntegramente en lenguaje natural sigue pendiente de validación real. OpenSpec permanece en **20/23**.
+
+### CI de Event Service
+
+El run público `49194639488` corresponde a `3d31f06` y su job Event `151337611693` figura fallido; el run anterior `49006031356` presenta el mismo patrón. No hay artefactos publicados, `gh` no está instalado y los logs públicos responden 403/requieren autenticación. **No están disponibles los logs necesarios para atribuir una causa exacta.** El workflow no instala Redis y rechaza cualquier skip JUnit, mientras varias pruebas de caché lo requieren: es una hipótesis compatible, no un diagnóstico probado. La suite Event local pasó **195/195 sin skips** al proporcionar Redis aislado. Si los logs confirman skips por ausencia de Redis, la corrección mínima propuesta es instalar/iniciar `redis-server` en el job Event antes de pytest; no se modificó CI.
+
+Cierre: sin cambios funcionales, A10, estabilización de Gemini, Docker, commits, push, merge ni archive. Solo se documentaron esta regresión y sus límites.
